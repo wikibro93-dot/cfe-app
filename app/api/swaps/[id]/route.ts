@@ -82,12 +82,14 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         if (swap.buyerId !== user.id && swap.cookId !== user.id) return forbidden();
         if (swap.status !== "CONFIRMED") return badRequest("Swap must be confirmed first");
 
-        await prisma.$transaction(async (tx: any) => {
+        const pickupClaimed = await prisma.$transaction(async (tx: any) => {
           // Update swap
-          await tx.swap.update({
-            where: { id },
+          const claimed = await tx.swap.updateMany({
+            where: { id, status: "CONFIRMED" },
             data: { status: "PICKED_UP", pickedUpAt: new Date() },
           });
+          // The conditional update above is the authoritative guard: only the winner claims the swap.
+          if (claimed.count !== 1) return false;
 
           // Update dish status
           await tx.dish.update({
@@ -125,7 +127,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
             where: { id: { in: [swap.buyerId, swap.cookId] } },
             data: { totalSwaps: { increment: 1 } },
           });
+          return true;
         });
+        if (!pickupClaimed) return badRequest("Swap must be confirmed first");
 
         await prisma.notification.create({
           data: {

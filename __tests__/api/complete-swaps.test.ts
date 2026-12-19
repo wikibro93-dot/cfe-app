@@ -1,17 +1,20 @@
-import { GET } from "@/app/api/cron/complete-swaps/route";
+/** @jest-environment node */
 import { mockPrisma, mockSwap, resetMockPrisma } from "../helpers/prismaMock";
 import { makeReq, readBody } from "../helpers/request";
 
 jest.mock("@/lib/db", () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { mockPrisma } = require("../helpers/prismaMock");
   return { prisma: mockPrisma };
 });
+
+import { GET } from "@/app/api/cron/complete-swaps/route";
 
 const SECRET = "test-cron-secret";
 const HOUR = 60 * 60 * 1000;
 
 function authReq() {
-  return makeReq("http://localhost/api/cron/complete-swaps", {
+  return makeReq("/api/cron/complete-swaps", {
     headers: { authorization: `Bearer ${SECRET}` },
   });
 }
@@ -32,11 +35,11 @@ describe("GET /api/cron/complete-swaps", () => {
   });
 
   it("returns 401 without a valid cron secret", async () => {
-    const noAuth = await GET(makeReq("http://localhost/api/cron/complete-swaps"));
+    const noAuth = await GET(makeReq("/api/cron/complete-swaps"));
     expect(noAuth.status).toBe(401);
 
     const wrongAuth = await GET(
-      makeReq("http://localhost/api/cron/complete-swaps", {
+      makeReq("/api/cron/complete-swaps", {
         headers: { authorization: "Bearer wrong-secret" },
       })
     );

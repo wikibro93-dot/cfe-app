@@ -1,4 +1,4 @@
-import { NextRequest } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import type { Prisma } from "@prisma/client";
 import { getAuthUser, unauthorized, success, serverError, badRequest } from "@/lib/middleware";
@@ -83,6 +83,18 @@ export async function POST(req: NextRequest) {
     });
 
     if (!dish) return badRequest("Dish not found");
+        // A dish whose pickup window has already closed must never be swapped.
+    // Flip it to EXPIRED so it stops appearing as available, and reject.
+    if (dish.pickupTo && dish.pickupTo < new Date()) {
+      await prisma.dish.update({
+        where: { id: dishId },
+        data: { status: "EXPIRED" },
+      });
+      return NextResponse.json(
+        { message: "This dish is no longer available for pickup" },
+        { status: 410 },
+      );
+    }
     if (dish.status !== "AVAILABLE") return badRequest("Dish is not available");
     if (dish.cookId === user.id) return badRequest("You cannot swap your own dish");
 
@@ -113,6 +125,7 @@ export async function POST(req: NextRequest) {
     // guard — 0 rows means a concurrent request already spent the
     // balance), create the swap, and reserve the dish. Any failure rolls
     // everything back, so credits can never be deducted without a swap.
+    const now = new Date();
     let swap;
     try {
       swap = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
@@ -143,7 +156,7 @@ export async function POST(req: NextRequest) {
 
         // Reserve the dish only if it is still AVAILABLE.
         const reserved = await tx.dish.updateMany({
-          where: { id: dishId, status: "AVAILABLE" },
+          where: { id: dishId, status: "AVAILABLE", pickupTo: { gt: now } },
           data: { status: "RESERVED" },
         });
         if (reserved.count !== 1) throw new Error("DISH_NOT_AVAILABLE");

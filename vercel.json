@@ -3,5 +3,11 @@
   "buildCommand": "npx prisma generate && next build",
   "outputDirectory": ".next",
   "installCommand": "npm install",
-  "regions": ["iad1"]
+  "regions": ["iad1"],
+  "crons": [
+    {
+      "path": "/api/cron/expire-dishes",
+      "schedule": "0 0 * * *"
+    }
+  ]
 }

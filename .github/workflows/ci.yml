@@ -12,6 +12,10 @@ jobs:
     env:
       JWT_SECRET: ci-test-only-dummy-jwt-secret-0123456789abcdef
       NEXT_TELEMETRY_DISABLED: "1"
+      # prisma generate loads prisma.config.ts, which requires DATABASE_URL
+      # to be set. The tests mock Prisma and never connect to a database,
+      # so a dummy localhost URL is enough for the test job.
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/cfe_test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

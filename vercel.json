@@ -8,6 +8,10 @@
     {
       "path": "/api/cron/expire-dishes",
       "schedule": "0 0 * * *"
-    }
+    },
+        {
+                "path": "/api/cron/complete-swaps",
+                "schedule": "0 1 * * *"
+        }
   ]
 }

@@ -137,59 +137,64 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    const rl = await rateLimit(req, "api-write");
+    if (!rl.success) return rl.response!;
+
     const user = await getAuthUser(req);
     if (!user) return unauthorized();
 
     const body = await req.json();
     const {
-      title, description, ingredients, category, image, servings, quantity,
-      unit, priceCredits, priceMoney, currency, pickupFrom, pickupTo,
-      latitude, longitude, address, city, country, isSwappable, isFree, tags,
+      title, description, ingredients, category, image,
+      servings, quantity, unit, priceCredits, priceMoney,
+      currency, pickupFrom, pickupTo, latitude, longitude,
+      address, city, country, isSwappable, isFree, tags,
     } = body;
 
+    // Server-side validation — the old code wrote most fields unchecked.
     if (!title || typeof title !== "string" || title.trim().length < 3 || title.length > 120) {
-      return badRequest("Title must be 3-120 characters");
+      return badRequest("Title must be 3–120 characters");
     }
     if (!category || !CATEGORIES.includes(category)) {
       return badRequest("Invalid category");
     }
-    const servingsNum = parseInt(servings, 10) || 0;
-    if (!servingsNum || servingsNum < 1 || servingsNum > 100) {
-      return badRequest("Servings must be between 1 and 100");
+    const servingsNum = parseInt(servings);
+    if (!Number.isInteger(servingsNum) || servingsNum < 1 || servingsNum > 100) {
+      return badRequest("Servings must be 1–100");
     }
     if (!pickupFrom || !pickupTo) return badRequest("Missing required fields");
     const from = new Date(pickupFrom);
     const to = new Date(pickupTo);
-    if (isNaN(from.getTime()) || isNaN(to.getTime()) || to <= from || to <= new Date()) {
+    if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || to <= from) {
       return badRequest("Invalid pickup window");
     }
+    if (to <= new Date()) return badRequest("Pickup window must be in the future");
     const lat = parseFloat(latitude);
     const lng = parseFloat(longitude);
     if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
-      return badRequest("Invalid coordinates");
+      return badRequest("A valid pickup location is required");
     }
-    const credits = priceCredits === undefined || priceCredits === null ? 0 : Number(priceCredits);
-    const money = priceMoney === undefined || priceMoney === null ? 0 : Number(priceMoney);
-    if (!Number.isFinite(credits) || credits < 0 || !Number.isFinite(money) || money < 0) {
-      return badRequest("Invalid price");
+    const credits = priceCredits === undefined || priceCredits === "" ? 0 : parseFloat(priceCredits);
+    if (!Number.isFinite(credits) || credits < 0) return badRequest("Invalid credit price");
+    const money = priceMoney === undefined || priceMoney === null || priceMoney === "" ? null : parseFloat(priceMoney);
+    if (money !== null && (!Number.isFinite(money) || money < 0)) return badRequest("Invalid money price");
+    if (image !== undefined && image !== null && image !== "" && !isCloudinaryUrl(image)) {
+      return badRequest("Dish image must be a Cloudinary upload URL");
     }
-    if (image && !isCloudinaryUrl(image)) {
-      return badRequest("Image must be a Cloudinary URL");
-    }
-    if (description && description.length > 2000) {
-      return badRequest("Description too long");
-    }
-    if (ingredients && (!Array.isArray(ingredients) || ingredients.length > 50)) {
+    if (ingredients !== undefined && (!Array.isArray(ingredients) || ingredients.length > 50 || ingredients.some((i: unknown) => typeof i !== "string" || i.length > 100))) {
       return badRequest("Invalid ingredients");
     }
-    if (tags && (!Array.isArray(tags) || tags.length > 20)) {
+    if (tags !== undefined && (!Array.isArray(tags) || tags.length > 20 || tags.some((t: unknown) => typeof t !== "string" || t.length > 50))) {
       return badRequest("Invalid tags");
+    }
+    if (description !== undefined && description !== null && (typeof description !== "string" || description.length > 2000)) {
+      return badRequest("Description must be at most 2000 characters");
     }
 
     const dish = await prisma.dish.create({
       data: {
         title: title.trim(),
-        description: description || "",
+        description,
         ingredients: ingredients || [],
         category,
         image: image || null,
@@ -198,22 +203,27 @@ export async function POST(req: NextRequest) {
         unit: unit || "servings",
         priceCredits: credits,
         priceMoney: money,
-        currency: currency || "PKR",
+        currency,
         pickupFrom: from,
         pickupTo: to,
         latitude: lat,
         longitude: lng,
-        address: address || "",
+        address,
         city: city || user.city || "Unknown",
-        country: country || "Pakistan",
+        country: country || user.country || "Unknown",
         isSwappable: isSwappable !== false,
         isFree: isFree === true,
         tags: tags || [],
         cookId: user.id,
       },
+      include: {
+        cook: {
+          select: { id: true, name: true, avatar: true, isVerifiedCook: true },
+        },
+      },
     });
 
-    // Keep the cook's dish count in sync for profile stats.
+    // Update user dish count
     await prisma.user.update({
       where: { id: user.id },
       data: { totalDishes: { increment: 1 } },

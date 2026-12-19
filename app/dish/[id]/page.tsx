@@ -19,43 +19,32 @@ const DishMap = dynamic(
 );
 
 const CATEGORY_EMOJI: Record<string, string> = {
-  MAIN_COURSE: "🍛",
-  APPETIZER: "🥗",
-  DESSERT: "🍰",
-  BREAKFAST: "🍳",
-  SNACK: "🍿",
-  BEVERAGE: "☕",
-  BAKED_GOODS: "🥐",
-  SOUP: "🍲",
-  SALAD: "🥙",
-  OTHER: "🍽️",
+  MAIN_COURSE: "🍛", APPETIZER: "🥗", DESSERT: "🍰", BREAKFAST: "🍳",
+  SNACK: "🍿", BEVERAGE: "☕", BAKED_GOODS: "🥐", SOUP: "🍲", SALAD: "🥙", OTHER: "🍽️",
 };
 
 export default function DishDetailPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const { user } = useAppStore();
+
   const [swapType, setSwapType] = useState<"CREDITS" | "DIRECT" | "FREE">("CREDITS");
   const [message, setMessage] = useState("");
   const [requesting, setRequesting] = useState(false);
   const [showSwapModal, setShowSwapModal] = useState(false);
 
-  const { data: dish, isLoading, error } = useQuery({
+  const { data: dish, isLoading } = useQuery({
     queryKey: ["dish", id],
     queryFn: async () => {
+      // Auth is the httpOnly cookie — no token header is sent.
       const res = await fetch(`/api/dishes/${id}`, { credentials: "same-origin" });
       if (!res.ok) throw new Error("Dish not found");
       return res.json();
     },
-    staleTime: 30000,
-    enabled: !!id,
   });
 
   const handleRequestSwap = async () => {
-    if (!user) {
-      router.push("/login");
-      return;
-    }
+    if (!user) { router.push("/login"); return; }
     setRequesting(true);
     try {
       const res = await fetch("/api/swaps", {
@@ -64,10 +53,8 @@ export default function DishDetailPage() {
         credentials: "same-origin",
         body: JSON.stringify({ dishId: id, type: swapType, message }),
       });
-      if (!res.ok) {
-        const err = await res.json();
-        throw new Error(err.error || "Failed to request swap");
-      }
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message);
       toast.success("Swap requested! 🎉");
       setShowSwapModal(false);
       router.push("/swaps");
@@ -120,7 +107,9 @@ export default function DishDetailPage() {
           <ArrowLeft size={18} className="text-stone-700" />
         </button>
         <div className="absolute bottom-4 left-4">
-          <span className={`text-xs font-bold px-3 py-1.5 rounded-full ${isAvailable ? "bg-green-100 text-green-700" : "bg-stone-100 text-stone-600"}`}>
+          <span className={`text-xs font-bold px-3 py-1.5 rounded-full ${
+            isAvailable ? "bg-green-100 text-green-700" : "bg-stone-100 text-stone-600"
+          }`}>
             {dish.status.replace("_", " ")}
           </span>
         </div>
@@ -145,10 +134,10 @@ export default function DishDetailPage() {
         {/* Meta */}
         <div className="grid grid-cols-2 gap-3">
           {[
-            { icon: Clock, label: "Pickup", value: `${format(new Date(dish.pickupFrom), "MMM d h:mma")}–${format(new Date(dish.pickupTo), "MMM d h:mma")}` },
+            { icon: Clock, label: "Pickup", value: `${format(new Date(dish.pickupFrom), "MMM d h:mma")} – ${format(new Date(dish.pickupTo), "h:mma")}` },
             { icon: MapPin, label: "Location", value: dish.city },
             { icon: Users, label: "Servings", value: `${dish.servings} servings` },
-            { icon: Star, label: "Category", value: `${CATEGORY_EMOJI[dish.category]}${dish.category.replace("_", " ")}` },
+            { icon: Star, label: "Category", value: `${CATEGORY_EMOJI[dish.category]} ${dish.category.replace("_", " ")}` },
           ].map(({ icon: Icon, label, value }) => (
             <div key={label} className="bg-white rounded-xl p-3 border border-stone-100">
               <div className="flex items-center gap-1.5 mb-1">
@@ -176,7 +165,7 @@ export default function DishDetailPage() {
 
         {/* Cook profile */}
         <div className="bg-white rounded-2xl p-4 border border-stone-100 flex items-center gap-3">
-          <div className="w-12 h-12 rounded-full bg-green-100 flex items-center justify-center text-green-700 font-bold text-lg">
+          <div className="w-12 h-12 rounded-full bg-green-100 flex items-center justify-center text-green-700 font-bold text-lg shrink-0">
             {dish.cook?.name?.[0]?.toUpperCase()}
           </div>
           <div className="flex-1">
@@ -195,7 +184,7 @@ export default function DishDetailPage() {
           <div>
             <p className="text-xs font-bold text-stone-500 uppercase tracking-wide mb-2">📍 Pickup Location</p>
             <DishMap
-              markers={[{ id: dish.id, lat: dish.latitude, lng: dish.longitude, title: dish.title, category: dish.category, status: dish.status, cookName: dish.cook.name, priceCredits: dish.priceCredits, isFree: dish.isFree, image: dish.image }]}
+              markers={[{ id: dish.id, lat: dish.latitude, lng: dish.longitude, title: dish.title, category: dish.category, status: dish.status, cookName: dish.cook?.name ?? "", priceCredits: dish.priceCredits, isFree: dish.isFree }]}
               center={{ lat: dish.latitude, lng: dish.longitude }}
               zoom={15}
               height="200px"
@@ -211,15 +200,16 @@ export default function DishDetailPage() {
           </div>
         )}
 
-        {/* Swap options */}
-        <div className="flex flex-wrap gap-2">
+        {/* Swap options + badges */}
+        <div className="flex gap-2 flex-wrap">
           {dish.isSwappable && (
-            <span className="flex items-center gap-1 text-xs font-bold bg-blue-50 text-blue-700 px-3 py-1.5 rounded-full">
+            <span className="flex items-center gap-1 bg-blue-50 text-blue-600 text-xs font-bold px-3 py-1.5 rounded-full">
               <Zap size={12} /> Direct Swap
             </span>
           )}
-          {dish.isFree && <span className="text-xs font-bold bg-green-50 text-green-700 px-3 py-1.5 rounded-full">💚 Free</span>}
-          <span className="text-xs font-bold bg-stone-100 text-stone-600 px-3 py-1.5 rounded-full">{dish.servings} servings left</span>
+          {dish.isFree && (
+            <span className="bg-green-50 text-green-600 text-xs font-bold px-3 py-1.5 rounded-full">💚 Free</span>
+          )}
         </div>
 
         {/* CTA */}
@@ -239,40 +229,41 @@ export default function DishDetailPage() {
                     { type: "CREDITS", label: `${dish.priceCredits} Credits`, show: !dish.isFree },
                     { type: "DIRECT", label: "Direct Swap", show: dish.isSwappable },
                     { type: "FREE", label: "Free", show: dish.isFree },
-                  ]
-                    .filter((t) => t.show)
-                    .map(({ type, label }) => (
-                      <button
-                        key={type}
-                        onClick={() => setSwapType(type as "CREDITS" | "DIRECT" | "FREE")}
-                        className={`flex-1 text-sm font-semibold py-2.5 rounded-xl border-2 transition ${
-                          swapType === type ? "border-green-600 bg-green-50 text-green-700" : "border-stone-200 text-stone-500"
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
+                  ].filter(t => t.show).map(({ type, label }) => (
+                    <button
+                      key={type}
+                      onClick={() => setSwapType(type as any)}
+                      className={`flex-1 py-2 rounded-xl text-sm font-bold border transition-all ${
+                        swapType === type
+                          ? "border-green-500 bg-green-50 text-green-700"
+                          : "border-stone-200 text-stone-600"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
                 </div>
 
-                {/* Message */}
-                <div>
-                  <label className="text-xs font-semibold text-stone-500 mb-1.5 block">Message the cook</label>
-                  <Input
-                    value={message}
-                    onChange={(e) => setMessage(e.target.value)}
-                    placeholder="Add a message (optional)"
-                    leftIcon={<MessageSquare size={14} />}
-                  />
-                </div>
+                <Input
+                  placeholder="Add a message (optional)"
+                  value={message}
+                  onChange={(e) => setMessage(e.target.value)}
+                  leftIcon={<MessageSquare size={14} />}
+                />
 
-                {/* Balance */}
-                {!dish.isFree && swapType === "CREDITS" && (
-                  <p className="text-xs text-stone-400">Your balance: {user?.credits ?? 0} credits</p>
+                {swapType === "CREDITS" && (
+                  <p className="text-xs text-stone-400">
+                    Your balance: <strong>{user?.credits || 0} credits</strong> → will deduct {dish.priceCredits} credits
+                  </p>
                 )}
 
                 <div className="flex gap-2">
-                  <Button variant="outline" fullWidth onClick={() => setShowSwapModal(false)}>Cancel</Button>
-                  <Button fullWidth onClick={handleRequestSwap} loading={requesting} disabled={requesting}>Confirm</Button>
+                  <Button variant="secondary" onClick={() => setShowSwapModal(false)} fullWidth>
+                    Cancel
+                  </Button>
+                  <Button onClick={handleRequestSwap} loading={requesting} fullWidth>
+                    Confirm
+                  </Button>
                 </div>
               </div>
             )}
@@ -284,7 +275,7 @@ export default function DishDetailPage() {
         {canSwap && !user && (
           <div className="bg-white rounded-2xl p-5 border border-stone-100 space-y-3">
             <h3 className="font-bold text-stone-800">Sign in to request a swap</h3>
-            <p className="text-sm text-stone-500">Sign in to request a swap or message {dish.cook.name} about this dish.</p>
+            <p className="text-sm text-stone-500">Sign in to request a swap or message {dish.cook?.name} about this dish.</p>
             <Button fullWidth size="lg" onClick={() => router.push("/login")}>
               Sign in
             </Button>

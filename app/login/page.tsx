@@ -9,7 +9,7 @@ import {
   FacebookAuthProvider,
   GoogleAuthProvider,
   getRedirectResult,
-  signInWithRedirect,
+  signInWithPopup,
   type User as FirebaseUser,
 } from "firebase/auth";
 
@@ -121,9 +121,10 @@ export default function LoginPage() {
         providerName === "facebook"
           ? new FacebookAuthProvider()
           : new GoogleAuthProvider();
-      // Redirect (not a popup): popups are often blocked on mobile browsers.
-      await signInWithRedirect(auth, provider);
-      // The page navigates away to the provider; finishSignIn runs on return.
+      // Popup (not a redirect): the redirect result was lost on the way back (getRedirectResult returned null after a full Google consent), so the popup returns the user directly.
+      const result = await signInWithPopup(auth, provider);
+      // Popup returns the user directly; finishSignIn runs on the resolved user.
+      await finishSignIn(result.user);
     } catch (err: any) {
       console.error("Sign-in start error:", err);
       toast.error(err.message || "Could not start sign-in");

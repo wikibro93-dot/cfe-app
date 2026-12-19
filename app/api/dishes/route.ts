@@ -3,6 +3,7 @@ import { prisma } from "@/lib/db";
 import { getAuthUser, unauthorized, success, serverError, badRequest } from "@/lib/middleware";
 import { getBoundingBox } from "@/lib/geo";
 import { rateLimit } from "@/lib/ratelimit";
+import { toPublicDish } from "@/lib/public-feed";
 
 const CATEGORIES = [
   "MAIN_COURSE", "APPETIZER", "DESSERT", "BREAKFAST", "SNACK",
@@ -54,8 +55,9 @@ export async function GET(req: NextRequest) {
     // cookId filter (fixes profile "My dishes": ?cookId=me was ignored).
     // "me" resolves to the signed-in user; other ids are public cook pages.
     // A cook viewing their own dishes sees every status, not just AVAILABLE.
+    let requester: Awaited<ReturnType<typeof getAuthUser>> | null = null;
     if (cookIdParam) {
-      const requester = await getAuthUser(req);
+      requester = await getAuthUser(req);
       const targetCookId = cookIdParam === "me" ? requester?.id : cookIdParam;
       if (!targetCookId) return unauthorized();
       whereClause.cookId = targetCookId;
@@ -115,8 +117,16 @@ export async function GET(req: NextRequest) {
       prisma.dish.count({ where: whereClause }),
     ]);
 
+    // Public feed preview (B3): the feed is public, so never serve precise
+    // coordinates or the exact pickup address for someone else's dish.
+    // The cook still sees the exact address of their own dish.
+    const authViewer = requester ?? (await getAuthUser(req));
+    const publicDishes = dishes.map((dish) =>
+      toPublicDish(dish, { revealExactAddress: authViewer?.id === dish.cookId })
+    );
+
     return success({
-      dishes,
+      dishes: publicDishes,
       pagination: { page, limit, total, pages: Math.ceil(total / limit) },
     });
   } catch (error) {

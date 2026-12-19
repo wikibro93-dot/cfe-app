@@ -11,6 +11,7 @@ import { AdvancedSearch, type SearchFilters } from "@/components/ui/AdvancedSear
 import dynamic from "next/dynamic";
 import toast from "react-hot-toast";
 import { useRouter } from "next/navigation";
+import { getFeedEmptyState } from "@/lib/public-feed";
 
 // Lazy-load map to avoid SSR issues
 const DishMap = dynamic(
@@ -42,14 +43,14 @@ async function fetchDishesByBounds(bounds: { north: number; south: number; east:
     east: bounds.east.toString(),
     west: bounds.west.toString(),
   });
-  
+
   const res = await fetch(`/api/dishes/bounds?${params}`);
   if (!res.ok) throw new Error("Failed to load dishes in bounds");
   return res.json();
 }
 
 export default function FeedPage() {
-  const { userLocation, setUserLocation, radius, setRadius } = useAppStore();
+  const { user, userLocation, setUserLocation, radius, setRadius } = useAppStore();
   const [filters, setFilters] = useState<SearchFilters>(DEFAULT_FILTERS);
   const [viewMode, setViewMode] = useState<"grid" | "map">("grid");
   const [locating, setLocating] = useState(false);
@@ -129,6 +130,11 @@ export default function FeedPage() {
   const dishes = data?.dishes || [];
   const total = data?.pagination?.total || dishes.length;
 
+  // Public feed preview (B3): tell "no dishes match your filters" apart
+  // from "there are no dishes at all yet".
+  const hasActiveFilters = JSON.stringify(filters) !== JSON.stringify(DEFAULT_FILTERS);
+  const emptyState = getFeedEmptyState({ totalAvailable: total, hasActiveFilters });
+
   return (
     <div>
       <Header
@@ -166,6 +172,19 @@ export default function FeedPage() {
       </div>
 
       <div className="px-4 pt-2">
+        {/* Public feed preview (B3): guests can browse the feed, but swaps
+            and posting a dish need sign-in. */}
+        {!user && (
+          <div className="mb-4 bg-green-50 border border-green-200 rounded-2xl p-4 flex items-center gap-3">
+            <span className="text-2xl">👋</span>
+            <div className="flex-1">
+              <p className="text-sm font-semibold text-green-800">Browsing as a guest</p>
+              <p className="text-xs text-green-600">Sign in to request swaps and post dishes.</p>
+            </div>
+            <Button size="sm" onClick={() => router.push("/login")}>Sign in</Button>
+          </div>
+        )}
+
         {!userLocation && (
           <div className="mb-4 bg-amber-50 dark:bg-amber-950 border border-amber-200 dark:border-amber-800 rounded-2xl p-4 flex items-center gap-3">
             <MapPin className="text-amber-500 shrink-0" size={20} />
@@ -198,12 +217,27 @@ export default function FeedPage() {
               {Array.from({ length: 6 }).map((_, i) => <DishCardSkeleton key={i} />)}
             </div>
           ) : dishes.length === 0 ? (
-            <div className="text-center py-16">
-              <div className="text-5xl mb-4 animate-float">🍽️</div>
-              <h3 className="font-bold text-stone-700 dark:text-stone-300 mb-1">No dishes found</h3>
-              <p className="text-sm text-stone-400">Try adjusting your filters or radius</p>
-              <Button className="mt-4" onClick={() => router.push("/post")}>Post a Dish</Button>
-            </div>
+            emptyState === "no-results" ? (
+              <div className="text-center py-16">
+                <div className="text-5xl mb-4 animate-float">🔍</div>
+                <h3 className="font-bold text-stone-700 dark:text-stone-300 mb-1">No dishes match your filters</h3>
+                <p className="text-sm text-stone-400">Try adjusting your filters or radius</p>
+                <Button className="mt-4" onClick={() => handleFiltersChange(DEFAULT_FILTERS)}>Clear filters</Button>
+              </div>
+            ) : (
+              <div className="text-center py-16">
+                <div className="text-5xl mb-4 animate-float">🍽️</div>
+                <h3 className="font-bold text-stone-700 dark:text-stone-300 mb-1">No dishes yet</h3>
+                <p className="text-sm text-stone-400">Be the first to share a dish with the community.</p>
+                <Button className="mt-4" onClick={() => router.push(user ? "/post" : "/login")}>Post the first dish</Button>
+                {!user && (
+                  <p className="text-sm text-stone-400 mt-3">
+                    <button className="font-bold text-green-700 underline" onClick={() => router.push("/login")}>Sign in</button>{" "}
+                    to post a dish and request swaps.
+                  </p>
+                )}
+              </div>
+            )
           ) : (
             <>
               <p className="text-xs text-stone-400 font-semibold mb-3">{total} dishes found</p>

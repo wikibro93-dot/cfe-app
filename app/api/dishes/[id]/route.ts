@@ -2,16 +2,19 @@ import { NextRequest } from "next/server";
 import { prisma } from "@/lib/db";
 import { getAuthUser, unauthorized, notFound, success, serverError, badRequest, forbidden } from "@/lib/middleware";
 import { rateLimit } from "@/lib/ratelimit";
+import { canRevealExactAddress, toPublicDish } from "@/lib/public-feed";
 
 const CATEGORIES = [
   "MAIN_COURSE", "APPETIZER", "DESSERT", "BREAKFAST", "SNACK",
   "BEVERAGE", "BAKED_GOODS", "SOUP", "SALAD", "OTHER",
 ];
+
 const DISH_STATUSES = ["AVAILABLE", "RESERVED", "PICKED_UP", "COMPLETED", "CANCELLED", "EXPIRED"];
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params;
+
     const dish = await prisma.dish.findUnique({
       where: { id },
       include: {
@@ -33,7 +36,6 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
         },
       },
     });
-
     if (!dish) return notFound("Dish not found");
 
     // Increment view count
@@ -42,7 +44,15 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       data: { viewCount: { increment: 1 } },
     });
 
-    return success(dish);
+    // Public feed preview (B3): the exact pickup address is revealed
+    // only to the cook or an authenticated swap participant; everyone
+    // else gets approximate coordinates and no address.
+    const user = await getAuthUser(req);
+    return success(
+      toPublicDish(dish, {
+        revealExactAddress: canRevealExactAddress({ userId: user?.id ?? null, dish }),
+      })
+    );
   } catch (error) {
     console.error("Get dish error:", error);
     return serverError();
@@ -55,6 +65,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     if (!rl.success) return rl.response!;
 
     const { id } = await params;
+
     const user = await getAuthUser(req);
     if (!user) return unauthorized();
 
@@ -116,7 +127,6 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
         }),
       },
     });
-
     return success(updated);
   } catch (error) {
     console.error("Update dish error:", error);
@@ -127,6 +137,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
 export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params;
+
     const user = await getAuthUser(req);
     if (!user) return unauthorized();
 
@@ -139,7 +150,6 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
       where: { id },
       data: { status: "CANCELLED" },
     });
-
     return success({ message: "Dish cancelled" });
   } catch (error) {
     console.error("Delete dish error:", error);

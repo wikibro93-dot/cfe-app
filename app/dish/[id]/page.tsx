@@ -213,7 +213,7 @@ export default function DishDetailPage() {
         </div>
 
         {/* CTA */}
-        {canSwap && (
+        {canSwap && user && (
           <div className="space-y-3">
             {!showSwapModal ? (
               <Button fullWidth size="lg" onClick={() => setShowSwapModal(true)}>
@@ -267,6 +267,18 @@ export default function DishDetailPage() {
                 </div>
               </div>
             )}
+          </div>
+        )}
+
+        {/* Public feed preview (B3): anonymous visitors see a sign-in prompt
+            instead of the Request Swap action and its message to the cook. */}
+        {canSwap && !user && (
+          <div className="bg-white rounded-2xl p-5 border border-stone-100 space-y-3">
+            <h3 className="font-bold text-stone-800">Sign in to request a swap</h3>
+            <p className="text-sm text-stone-500">Sign in to request a swap or message {dish.cook?.name} about this dish.</p>
+            <Button fullWidth size="lg" onClick={() => router.push("/login")}>
+              Sign in
+            </Button>
           </div>
         )}
 

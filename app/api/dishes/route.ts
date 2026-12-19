@@ -3,16 +3,32 @@ import { prisma } from "@/lib/db";
 import { getAuthUser, unauthorized, success, serverError, badRequest } from "@/lib/middleware";
 import { getBoundingBox } from "@/lib/geo";
 import { rateLimit } from "@/lib/ratelimit";
+import { toPublicDish } from "@/lib/public-feed";
 
 const CATEGORIES = [
-  "MAIN_COURSE", "APPETIZER", "DESSERT", "BREAKFAST", "SNACK",
-  "BEVERAGE", "BAKED_GOODS", "SOUP", "SALAD", "OTHER",
+  "Breakfast",
+  "Lunch",
+  "Dinner",
+  "Snacks",
+  "Desserts",
+  "Drinks",
+  "Baked Goods",
+  "Soups & Stews",
+  "Salads",
+  "Vegan",
+  "Vegetarian",
+  "Gluten-Free",
+  "Halal",
+  "Other",
 ];
 
-function isCloudinaryUrl(value: unknown): boolean {
-  return (
-    typeof value === "string" && value.startsWith("https://res.cloudinary.com/")
-  );
+function isCloudinaryUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return parsed.hostname === "res.cloudinary.com";
+  } catch {
+    return false;
+  }
 }
 
 export async function GET(req: NextRequest) {
@@ -20,14 +36,14 @@ export async function GET(req: NextRequest) {
     const rl = await rateLimit(req, "api-search");
     if (!rl.success) return rl.response!;
 
-    const { searchParams } = new URL(req.url);
-    const lat = parseFloat(searchParams.get("lat") || "0");
-    const lng = parseFloat(searchParams.get("lng") || "0");
-    const radius = Math.min(50, Math.max(1, parseFloat(searchParams.get("radius") || "5") || 5));
-    const category = searchParams.get("category");
-    const search = searchParams.get("search");
-    const page = Math.max(1, parseInt(searchParams.get("page") || "1") || 1);
-    const limit = Math.min(50, Math.max(1, parseInt(searchParams.get("limit") || "20") || 20));
+    const searchParams = req.nextUrl.searchParams;
+    const lat = parseFloat(searchParams.get("lat") ?? "");
+    const lng = parseFloat(searchParams.get("lng") ?? "");
+    const radius = Math.max(0.5, Math.min(50, parseFloat(searchParams.get("radius") ?? "5")));
+    const category = searchParams.get("category") ?? "ALL";
+    const search = searchParams.get("search") ?? "";
+    const page = Math.max(1, parseInt(searchParams.get("page") ?? "1", 10));
+    const limit = Math.min(50, Math.max(1, parseInt(searchParams.get("limit") ?? "20", 10)));
     const skip = (page - 1) * limit;
     const isFree = searchParams.get("isFree") === "true";
     const isSwappable = searchParams.get("isSwappable") === "true";
@@ -36,12 +52,14 @@ export async function GET(req: NextRequest) {
     const sortBy = searchParams.get("sortBy") || "recent";
     const cookIdParam = searchParams.get("cookId");
 
-    if ((searchParams.get("lat") || searchParams.get("lng")) && (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180)) {
+    if ((searchParams.get("lat") || searchParams.get("lng")) && (!Number.isFinite(lat) || !Number.isFinite(lng))) {
       return badRequest("Invalid coordinates");
     }
+
     if (category && category !== "ALL" && !CATEGORIES.includes(category)) {
       return badRequest("Invalid category");
     }
+
     if (!["recent", "credits_asc", "credits_desc"].includes(sortBy)) {
       return badRequest("Invalid sortBy");
     }
@@ -115,113 +133,104 @@ export async function GET(req: NextRequest) {
       prisma.dish.count({ where: whereClause }),
     ]);
 
+    // Public feed preview (B3): never serve precise coordinates or an exact
+    // pickup address for someone else's dish. The cook sees their own dish
+    // exactly; everyone else gets approximate coordinates for the map and
+    // no address (see lib/public-feed.ts).
+    const viewer = await getAuthUser(req);
+    const publicDishes = dishes.map((dish) =>
+      toPublicDish(dish, { revealExactAddress: viewer?.id === dish.cookId }),
+    );
+
     return success({
-      dishes,
+      dishes: publicDishes,
       pagination: { page, limit, total, pages: Math.ceil(total / limit) },
     });
   } catch (error) {
-    console.error("Get dishes error:", error);
-    return serverError();
+    console.error("Error fetching dishes:", error);
+    return serverError("Failed to fetch dishes");
   }
 }
 
 export async function POST(req: NextRequest) {
   try {
-    const rl = await rateLimit(req, "api-write");
-    if (!rl.success) return rl.response!;
-
     const user = await getAuthUser(req);
     if (!user) return unauthorized();
-
     const body = await req.json();
-    const {
-      title, description, ingredients, category, image,
-      servings, quantity, unit, priceCredits, priceMoney,
-      currency, pickupFrom, pickupTo, latitude, longitude,
-      address, city, country, isSwappable, isFree, tags,
-    } = body;
+    const { title, description, category, priceCredits, priceMoney, currency, servings, quantity, unit, pickupFrom, pickupTo, latitude, longitude, address, city, country, isSwappable, isFree, tags, ingredients, image } = body;
 
-    // Server-side validation — the old code wrote most fields unchecked.
-    if (!title || typeof title !== "string" || title.trim().length < 3 || title.length > 120) {
-      return badRequest("Title must be 3–120 characters");
+    if (!title || !description || !category || !servings || !quantity || !unit || !pickupFrom || !pickupTo || !latitude || !longitude || !address || !city) {
+      return badRequest("Missing required fields");
     }
-    if (!category || !CATEGORIES.includes(category)) {
+
+    if (!CATEGORIES.includes(category)) {
       return badRequest("Invalid category");
     }
-    const servingsNum = parseInt(servings);
-    if (!Number.isInteger(servingsNum) || servingsNum < 1 || servingsNum > 100) {
-      return badRequest("Servings must be 1–100");
+
+    const parsedCredits = parseFloat(priceCredits);
+    if (Number.isNaN(parsedCredits) || parsedCredits < 0) {
+      return badRequest("Invalid priceCredits");
     }
-    if (!pickupFrom || !pickupTo) return badRequest("Missing required fields");
-    const from = new Date(pickupFrom);
-    const to = new Date(pickupTo);
-    if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || to <= from) {
-      return badRequest("Invalid pickup window");
+
+    if (priceMoney !== undefined && priceMoney !== null && priceMoney !== "") {
+      const parsedMoney = parseFloat(priceMoney);
+      if (Number.isNaN(parsedMoney) || parsedMoney < 0) {
+        return badRequest("Invalid priceMoney");
+      }
     }
-    if (to <= new Date()) return badRequest("Pickup window must be in the future");
-    const lat = parseFloat(latitude);
-    const lng = parseFloat(longitude);
-    if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
-      return badRequest("A valid pickup location is required");
+
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+      return badRequest("Invalid coordinates");
     }
-    const credits = priceCredits === undefined || priceCredits === "" ? 0 : parseFloat(priceCredits);
-    if (!Number.isFinite(credits) || credits < 0) return badRequest("Invalid credit price");
-    const money = priceMoney === undefined || priceMoney === null || priceMoney === "" ? null : parseFloat(priceMoney);
-    if (money !== null && (!Number.isFinite(money) || money < 0)) return badRequest("Invalid money price");
-    if (image !== undefined && image !== null && image !== "" && !isCloudinaryUrl(image)) {
-      return badRequest("Dish image must be a Cloudinary upload URL");
-    }
-    if (ingredients !== undefined && (!Array.isArray(ingredients) || ingredients.length > 50 || ingredients.some((i: unknown) => typeof i !== "string" || i.length > 100))) {
-      return badRequest("Invalid ingredients");
-    }
-    if (tags !== undefined && (!Array.isArray(tags) || tags.length > 20 || tags.some((t: unknown) => typeof t !== "string" || t.length > 50))) {
-      return badRequest("Invalid tags");
-    }
-    if (description !== undefined && description !== null && (typeof description !== "string" || description.length > 2000)) {
-      return badRequest("Description must be at most 2000 characters");
+
+    if (!image || !isCloudinaryUrl(image)) {
+      return badRequest("A Cloudinary image is required for new dishes");
     }
 
     const dish = await prisma.dish.create({
       data: {
-        title: title.trim(),
+        title,
         description,
-        ingredients: ingredients || [],
         category,
-        image: image || null,
-        servings: servingsNum,
-        quantity: quantity || servings.toString(),
-        unit: unit || "servings",
-        priceCredits: credits,
-        priceMoney: money,
-        currency,
-        pickupFrom: from,
-        pickupTo: to,
-        latitude: lat,
-        longitude: lng,
+        priceCredits: parsedCredits,
+        priceMoney: priceMoney !== undefined && priceMoney !== null && priceMoney !== "" ? parseFloat(priceMoney) : null,
+        currency: currency || "PKR",
+        servings: parseInt(servings, 10),
+        quantity: parseInt(quantity, 10),
+        unit,
+        pickupFrom: new Date(pickupFrom),
+        pickupTo: new Date(pickupTo),
+        latitude: parseFloat(latitude),
+        longitude: parseFloat(longitude),
         address,
-        city: city || user.city || "Unknown",
-        country: country || user.country || "Unknown",
-        isSwappable: isSwappable !== false,
-        isFree: isFree === true,
+        city,
+        country: country || "Pakistan",
+        isSwappable: isSwappable ?? true,
+        isFree: isFree ?? false,
         tags: tags || [],
+        ingredients: ingredients || [],
+        image,
+        status: "AVAILABLE",
         cookId: user.id,
       },
       include: {
         cook: {
-          select: { id: true, name: true, avatar: true, isVerifiedCook: true },
+          select: {
+            id: true,
+            name: true,
+            avatar: true,
+            isVerifiedCook: true,
+            badges: true,
+            totalSwaps: true,
+          },
         },
+        _count: { select: { swaps: true } },
       },
-    });
-
-    // Update user dish count
-    await prisma.user.update({
-      where: { id: user.id },
-      data: { totalDishes: { increment: 1 } },
     });
 
     return success(dish, 201);
   } catch (error) {
-    console.error("Create dish error:", error);
-    return serverError();
+    console.error("Error creating dish:", error);
+    return serverError("Failed to create dish");
   }
 }

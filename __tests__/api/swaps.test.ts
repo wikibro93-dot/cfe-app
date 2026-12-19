@@ -258,7 +258,47 @@ describe("POST /api/swaps", () => {
     expect((await readBody(res)).message).toBe("Dish is not available");
   });
 
-  it("returns 500 when the database fails", async () => {
+      it("rejects a swap when the dish pickup window has closed", async () => {
+      mockPrisma.dish.findUnique.mockResolvedValue({
+        ...mockDish,
+        pickupTo: new Date(Date.now() - 1000),
+        cook: mockCook,
+      });
+      const res = await createPost(
+        makeReq("/api/swaps", {
+          method: "POST",
+          body: { dishId: "dish-1", type: "CREDITS" },
+          user: mockUser,
+        })
+      );
+      expect(res.status).toBe(410);
+      expect((await readBody(res)).message).toMatch(/no longer available for pickup/);
+      expect(mockPrisma.dish.update).toHaveBeenCalledWith({
+        where: { id: "dish-1" },
+        data: { status: "EXPIRED" },
+      });
+      expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it("allows a swap when the dish pickup window is still open", async () => {
+      mockPrisma.dish.findUnique.mockResolvedValue({
+        ...mockDish,
+        pickupTo: new Date(Date.now() + 3600_000),
+        cook: mockCook,
+      });
+      mockPrisma.user.findUnique.mockImplementation(async () => ({ ...mockUser, credits: 25 }));
+      const res = await createPost(
+        makeReq("/api/swaps", {
+          method: "POST",
+          body: { dishId: "dish-1", type: "CREDITS", message: "Hi!" },
+          user: mockUser,
+        })
+      );
+      expect(res.status).toBe(201);
+      expect(mockPrisma.dish.update).not.toHaveBeenCalled();
+    });
+
+    it("returns 500 when the database fails", async () => {
     mockPrisma.dish.findUnique.mockRejectedValue(new Error("db down"));
     const res = await createPost(
       makeReq("/api/swaps", {

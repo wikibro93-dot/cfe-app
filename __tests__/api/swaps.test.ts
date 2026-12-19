@@ -409,8 +409,30 @@ describe("PATCH /api/swaps/[id]", () => {
   });
 
   describe("pickup", () => {
-    it("returns 403 for a third party", async () => {
-      mockPrisma.swap.findUnique.mockResolvedValue({ ...mockSwap, buyerId: "u-9", cookId: "c-9" });
+    beforeEach(() => {
+      mockPrisma.swap.updateMany.mockResolvedValue({ count: 1 });
+    });
+  
+  it("awards pickup credits only once when two pickups race", async () => {
+    mockPrisma.swap.findUnique.mockResolvedValue({ ...mockSwap, status: "CONFIRMED" });
+    mockPrisma.swap.updateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
+    const [first, second] = await Promise.all([patch({ action: "pickup" }), patch({ action: "pickup" })]);
+    expect([first.status, second.status].sort()).toEqual([200, 400]);
+    expect(mockPrisma.user.update).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.creditTransaction.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns 400 without paying when the pickup claim loses", async () => {
+    mockPrisma.swap.findUnique.mockResolvedValue({ ...mockSwap, status: "CONFIRMED" });
+    mockPrisma.swap.updateMany.mockResolvedValue({ count: 0 });
+    const res = await patch({ action: "pickup" });
+    expect(res.status).toBe(400);
+    expect(mockPrisma.user.update).not.toHaveBeenCalled();
+    expect(mockPrisma.creditTransaction.create).not.toHaveBeenCalled();
+  });
+  
+    it("returns 403 for a third party", async () => { 
+        mockPrisma.swap.findUnique.mockResolvedValue({ ...mockSwap, buyerId: "u-9", cookId: "c-9" });
       const res = await patch({ action: "pickup" });
       expect(res.status).toBe(403);
     });

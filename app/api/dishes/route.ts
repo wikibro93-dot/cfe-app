@@ -1,34 +1,17 @@
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/db";
-import { getAuthUser, unauthorized, success, serverError, badRequest } from "@/lib/middleware";
-import { getBoundingBox } from "@/lib/geo";
+import { getAuthUser, unauthorized, notFound, success, serverError, badRequest } from "@/lib/middleware";
 import { rateLimit } from "@/lib/ratelimit";
 import { toPublicDish } from "@/lib/public-feed";
+import { getBoundingBox } from "@/lib/geo";
+import { DishStatus } from "@prisma/client";
 
-const CATEGORIES = [
-  "Breakfast",
-  "Lunch",
-  "Dinner",
-  "Snacks",
-  "Desserts",
-  "Drinks",
-  "Baked Goods",
-  "Soups & Stews",
-  "Salads",
-  "Vegan",
-  "Vegetarian",
-  "Gluten-Free",
-  "Halal",
-  "Other",
-];
+// Validate categories against Prisma enum (must match schema.prisma)
+const CATEGORIES = ["MAIN_COURSE", "APPETIZER", "DESSERT", "BREAKFAST", "SNACK", "BEVERAGE", "BAKED_GOODS", "SOUP", "SALAD", "OTHER"];
 
-function isCloudinaryUrl(url: string): boolean {
-  try {
-    const parsed = new URL(url);
-    return parsed.hostname === "res.cloudinary.com";
-  } catch {
-    return false;
-  }
+// Validate image URLs are Cloudinary-hosted (security: prevent XSS via malicious URLs)
+function isCloudinaryUrl(value: unknown): value is string {
+  return typeof value === "string" && value.startsWith("https://res.cloudinary.com/");
 }
 
 export async function GET(req: NextRequest) {
@@ -36,115 +19,91 @@ export async function GET(req: NextRequest) {
     const rl = await rateLimit(req, "api-search");
     if (!rl.success) return rl.response!;
 
-    const searchParams = req.nextUrl.searchParams;
-    const lat = parseFloat(searchParams.get("lat") ?? "");
-    const lng = parseFloat(searchParams.get("lng") ?? "");
-    const radius = Math.max(0.5, Math.min(50, parseFloat(searchParams.get("radius") ?? "5")));
-    const category = searchParams.get("category") ?? "ALL";
-    const search = searchParams.get("search") ?? "";
-    const page = Math.max(1, parseInt(searchParams.get("page") ?? "1", 10));
-    const limit = Math.min(50, Math.max(1, parseInt(searchParams.get("limit") ?? "20", 10)));
-    const skip = (page - 1) * limit;
-    const isFree = searchParams.get("isFree") === "true";
-    const isSwappable = searchParams.get("isSwappable") === "true";
+    const { searchParams } = new URL(req.url);
+    const search = searchParams.get("search") || "";
+    const category = searchParams.get("category") || "";
+    const lat = parseFloat(searchParams.get("lat") || "0");
+    const lng = parseFloat(searchParams.get("lng") || "0");
+    const radius = Math.min(50, Math.max(1, parseFloat(searchParams.get("radius") || "5") || 5));
     const minCredits = searchParams.get("minCredits");
     const maxCredits = searchParams.get("maxCredits");
+    const isFree = searchParams.get("isFree") === "true";
+    const isSwappable = searchParams.get("isSwappable") === "true";
+    const cookId = searchParams.get("cookId");
     const sortBy = searchParams.get("sortBy") || "recent";
-    const cookIdParam = searchParams.get("cookId");
+    const page = Math.max(1, parseInt(searchParams.get("page") || "1", 10) || 1);
+    const limit = Math.min(50, Math.max(1, parseInt(searchParams.get("limit") || "20", 10) || 20));
 
-    if ((searchParams.get("lat") || searchParams.get("lng")) && (!Number.isFinite(lat) || !Number.isFinite(lng))) {
-      return badRequest("Invalid coordinates");
+    let viewer = null;
+    if (cookId === "me") {
+      viewer = await getAuthUser(req);
+      if (!viewer) return unauthorized();
     }
 
-    if (category && category !== "ALL" && !CATEGORIES.includes(category)) {
-      return badRequest("Invalid category");
-    }
-
-    if (!["recent", "credits_asc", "credits_desc"].includes(sortBy)) {
-      return badRequest("Invalid sortBy");
-    }
-
-    let whereClause: Record<string, unknown> = {
+    const where: any = {
       status: "AVAILABLE",
       pickupTo: { gte: new Date() },
     };
 
-    // cookId filter (fixes profile "My dishes": ?cookId=me was ignored).
-    // "me" resolves to the signed-in user; other ids are public cook pages.
-    // A cook viewing their own dishes sees every status, not just AVAILABLE.
-    if (cookIdParam) {
-      const requester = await getAuthUser(req);
-      const targetCookId = cookIdParam === "me" ? requester?.id : cookIdParam;
-      if (!targetCookId) return unauthorized();
-      whereClause.cookId = targetCookId;
-      if (requester && requester.id === targetCookId) {
-        delete whereClause.status;
-        delete whereClause.pickupTo;
-      }
-    }
-
-    // Geo filter
-    if (lat && lng) {
-      const box = getBoundingBox(lat, lng, radius);
-      whereClause = {
-        ...whereClause,
-        latitude: { gte: box.minLat, lte: box.maxLat },
-        longitude: { gte: box.minLon, lte: box.maxLon },
-      };
-    }
-
-    if (category && category !== "ALL") {
-      whereClause.category = category;
-    }
-
+    if (cookId && cookId !== "me") where.cookId = cookId;
+    if (cookId === "me") where.cookId = viewer!.id;
+    if (category && CATEGORIES.includes(category)) where.category = category;
+    if (minCredits) where.priceCredits = { gte: parseFloat(minCredits) };
+    if (maxCredits) where.priceCredits = { ...(where.priceCredits || {}), lte: parseFloat(maxCredits) };
+    if (isFree) where.isFree = true;
+    if (isSwappable) where.isSwappable = true;
     if (search) {
-      whereClause.OR = [
+      where.OR = [
         { title: { contains: search, mode: "insensitive" } },
         { description: { contains: search, mode: "insensitive" } },
-        { tags: { has: search } },
+        { tags: { hasSome: [search] } },
       ];
     }
 
-    if (isFree) whereClause.isFree = true;
-    if (isSwappable) whereClause.isSwappable = true;
-    if (minCredits) whereClause.priceCredits = { ...(typeof whereClause.priceCredits === "object" ? whereClause.priceCredits as object : {}), gte: parseFloat(minCredits) };
-    if (maxCredits) whereClause.priceCredits = { ...(typeof whereClause.priceCredits === "object" ? whereClause.priceCredits as object : {}), lte: parseFloat(maxCredits) };
+    // Location filter: if lat/lng provided, filter by bounding box
+    if (lat && lng) {
+      const box = getBoundingBox(lat, lng, radius);
+      where.latitude = { gte: box.minLat, lte: box.maxLat };
+      where.longitude = { gte: box.minLng, lte: box.maxLng };
+    }
+
+    let orderBy: any = { createdAt: "desc" };
+    if (sortBy === "credits-low") orderBy = { priceCredits: "asc" };
+    if (sortBy === "credits-high") orderBy = { priceCredits: "desc" };
+    if (sortBy === "popular") orderBy = { viewCount: "desc" };
 
     const [dishes, total] = await Promise.all([
       prisma.dish.findMany({
-        where: whereClause,
+        where,
         include: {
-          cook: {
-            select: {
-              id: true,
-              name: true,
-              avatar: true,
-              isVerifiedCook: true,
-              badges: true,
-              totalSwaps: true,
-            },
-          },
+          cook: { select: { id: true, name: true, avatar: true, isVerifiedCook: true, badges: true, totalSwaps: true } },
           _count: { select: { swaps: true } },
         },
-        orderBy: sortBy === "credits_asc" ? { priceCredits: "asc" } : sortBy === "credits_desc" ? { priceCredits: "desc" } : { createdAt: "desc" },
-        skip,
+        orderBy,
+        skip: (page - 1) * limit,
         take: limit,
       }),
-      prisma.dish.count({ where: whereClause }),
+      prisma.dish.count({ where }),
     ]);
 
-    // Public feed preview (B3): never serve precise coordinates or an exact
-    // pickup address for someone else's dish. The cook sees their own dish
-    // exactly; everyone else gets approximate coordinates for the map and
-    // no address (see lib/public-feed.ts).
-    const viewer = await getAuthUser(req);
+    // Public feed preview (B3): never serve precise coordinates or the exact
+    // pickup address for someone else's dish. The cook sees the exact address
+    // of their own dish; everyone else gets approximate coordinates for the
+    // map and no address (see lib/public-feed.ts).
+    const authViewer = viewer ?? (await getAuthUser(req));
     const publicDishes = dishes.map((dish) =>
-      toPublicDish(dish, { revealExactAddress: viewer?.id === dish.cookId }),
+      toPublicDish(dish, { revealExactAddress: authViewer?.id === dish.cookId }),
     );
 
     return success({
       dishes: publicDishes,
-      pagination: { page, limit, total, pages: Math.ceil(total / limit) },
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit),
+        hasMore: page * limit < total,
+      },
     });
   } catch (error) {
     console.error("Error fetching dishes:", error);
@@ -154,78 +113,126 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    const rl = await rateLimit(req, "api-write");
+    if (!rl.success) return rl.response!;
+
     const user = await getAuthUser(req);
     if (!user) return unauthorized();
-    const body = await req.json();
-    const { title, description, category, priceCredits, priceMoney, currency, servings, quantity, unit, pickupFrom, pickupTo, latitude, longitude, address, city, country, isSwappable, isFree, tags, ingredients, image } = body;
 
-    if (!title || !description || !category || !servings || !quantity || !unit || !pickupFrom || !pickupTo || !latitude || !longitude || !address || !city) {
-      return badRequest("Missing required fields");
+    // Non-admin users cannot create dishes for other cooks
+    const body = await req.json();
+    if (body.cookId && body.cookId !== user.id && user.role !== "ADMIN") {
+      return badRequest("Cannot create dishes for other users");
     }
 
-    if (!CATEGORIES.includes(category)) {
+    const {
+      title,
+      description,
+      ingredients,
+      category,
+      image,
+      servings,
+      quantity,
+      unit,
+      priceCredits,
+      priceMoney,
+      currency,
+      pickupFrom,
+      pickupTo,
+      latitude,
+      longitude,
+      address,
+      city,
+      country,
+      isSwappable,
+      isFree,
+      tags,
+    } = body;
+
+    // Validation
+    if (!title || typeof title !== "string" || title.trim().length < 3) {
+      return badRequest("Title must be at least 3 characters");
+    }
+    if (typeof servings !== "number" || servings < 1 || servings > 100) {
+      return badRequest("Servings must be between 1 and 100");
+    }
+    if (!pickupFrom || !pickupTo) {
+      return badRequest("Pickup window is required");
+    }
+    const from = new Date(pickupFrom);
+    const to = new Date(pickupTo);
+    if (isNaN(from.getTime()) || isNaN(to.getTime())) {
+      return badRequest("Invalid pickup window");
+    }
+    if (from >= to) {
+      return badRequest("Pickup start must be before pickup end");
+    }
+    if (to < new Date()) {
+      return badRequest("Pickup window must be in the future");
+    }
+    if (latitude !== undefined && latitude !== null && (typeof latitude !== "number" || latitude < -90 || latitude > 90)) {
+      return badRequest("Invalid latitude");
+    }
+    if (longitude !== undefined && longitude !== null && (typeof longitude !== "number" || longitude < -180 || longitude > 180)) {
+      return badRequest("Invalid longitude");
+    }
+    if (image && !isCloudinaryUrl(image)) {
+      return badRequest("Image must be a Cloudinary URL");
+    }
+    if (ingredients !== undefined && (!Array.isArray(ingredients) || ingredients.length > 50)) {
+      return badRequest("Ingredients must be an array of at most 50 items");
+    }
+    if (tags !== undefined && (!Array.isArray(tags) || tags.length > 20)) {
+      return badRequest("Tags must be an array of at most 20 items");
+    }
+    if (description && description.length > 2000) {
+      return badRequest("Description must be at most 2000 characters");
+    }
+    if (!category || !CATEGORIES.includes(category)) {
       return badRequest("Invalid category");
     }
-
-    const parsedCredits = parseFloat(priceCredits);
-    if (Number.isNaN(parsedCredits) || parsedCredits < 0) {
+    if (priceCredits !== undefined && priceCredits !== null && (typeof priceCredits !== "number" || priceCredits < 0)) {
       return badRequest("Invalid priceCredits");
     }
-
-    if (priceMoney !== undefined && priceMoney !== null && priceMoney !== "") {
-      const parsedMoney = parseFloat(priceMoney);
-      if (Number.isNaN(parsedMoney) || parsedMoney < 0) {
-        return badRequest("Invalid priceMoney");
-      }
-    }
-
-    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
-      return badRequest("Invalid coordinates");
-    }
-
-    if (!image || !isCloudinaryUrl(image)) {
-      return badRequest("A Cloudinary image is required for new dishes");
+    if (priceMoney !== undefined && priceMoney !== null && (typeof priceMoney !== "number" || priceMoney < 0)) {
+      return badRequest("Invalid priceMoney");
     }
 
     const dish = await prisma.dish.create({
       data: {
-        title,
-        description,
+        title: title.trim(),
+        description: description?.trim() || "",
+        ingredients: ingredients || [],
         category,
-        priceCredits: parsedCredits,
-        priceMoney: priceMoney !== undefined && priceMoney !== null && priceMoney !== "" ? parseFloat(priceMoney) : null,
+        image: image || null,
+        servings,
+        quantity: parseInt(quantity, 10) || servings,
+        unit: unit || "servings",
+        priceCredits: priceCredits ?? 0,
+        priceMoney: priceMoney ?? null,
         currency: currency || "PKR",
-        servings: parseInt(servings, 10),
-        quantity: parseInt(quantity, 10),
-        unit,
-        pickupFrom: new Date(pickupFrom),
-        pickupTo: new Date(pickupTo),
-        latitude: parseFloat(latitude),
-        longitude: parseFloat(longitude),
-        address,
-        city,
+        status: DishStatus.AVAILABLE,
+        pickupFrom: from,
+        pickupTo: to,
+        latitude: latitude ?? null,
+        longitude: longitude ?? null,
+        address: address || "",
+        city: city || "",
         country: country || "Pakistan",
         isSwappable: isSwappable ?? true,
         isFree: isFree ?? false,
         tags: tags || [],
-        ingredients: ingredients || [],
-        image,
-        status: "AVAILABLE",
         cookId: user.id,
       },
       include: {
-        cook: {
-          select: {
-            id: true,
-            name: true,
-            avatar: true,
-            isVerifiedCook: true,
-            badges: true,
-            totalSwaps: true,
-          },
-        },
-        _count: { select: { swaps: true } },
+        cook: { select: { id: true, name: true, avatar: true, isVerifiedCook: true } },
       },
+    });
+
+    // Update cook's total dishes count
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { totalDishes: { increment: 1 } },
     });
 
     return success(dish, 201);

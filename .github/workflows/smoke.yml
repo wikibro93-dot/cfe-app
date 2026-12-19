@@ -1,0 +1,20 @@
+name: Login smoke test
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '0 6 * * *'
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Playwright
+        run: |
+          npm install --no-save playwright
+          npx playwright install chromium --with-deps
+      - name: Smoke test live login page
+        run: node scripts/smoke-login.js

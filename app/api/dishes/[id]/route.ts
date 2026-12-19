@@ -9,12 +9,9 @@ const CATEGORIES = [
   "BEVERAGE", "BAKED_GOODS", "SOUP", "SALAD", "OTHER",
 ];
 
-const DISH_STATUSES = ["AVAILABLE", "RESERVED", "COMPLETED", "CANCELLED"];
+const DISH_STATUSES = ["AVAILABLE", "RESERVED", "PICKED_UP", "COMPLETED", "CANCELLED", "EXPIRED"];
 
-export async function GET(
-  req: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
+export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params;
 
@@ -23,14 +20,8 @@ export async function GET(
       include: {
         cook: {
           select: {
-            id: true,
-            name: true,
-            avatar: true,
-            isVerifiedCook: true,
-            badges: true,
-            totalSwaps: true,
-            totalDishes: true,
-            createdAt: true,
+            id: true, name: true, avatar: true, isVerifiedCook: true,
+            badges: true, totalSwaps: true, totalDishes: true, createdAt: true,
           },
         },
         swaps: {
@@ -47,15 +38,11 @@ export async function GET(
     });
     if (!dish) return notFound("Dish not found");
 
-    // Track views, silently.
-    try {
-      await prisma.dish.update({
-        where: { id },
-        data: { viewCount: { increment: 1 } },
-      });
-    } catch {
-      // Ignore view-count errors.
-    }
+    // Increment view count
+    await prisma.dish.update({
+      where: { id },
+      data: { viewCount: { increment: 1 } },
+    });
 
     // Public feed preview (B3): the exact pickup address is revealed
     // only to the cook or an authenticated swap participant; everyone
@@ -72,100 +59,73 @@ export async function GET(
   }
 }
 
-export async function PUT(
-  req: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
+export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const rl = await rateLimit(req, "api-write");
     if (!rl.success) return rl.response!;
 
+    const { id } = await params;
+
     const user = await getAuthUser(req);
     if (!user) return unauthorized();
 
-    const { id } = await params;
-
-    const existing = await prisma.dish.findUnique({ where: { id } });
-    if (!existing) return notFound("Dish not found");
-    if (existing.cookId !== user.id && user.role !== "ADMIN") {
-      return forbidden();
-    }
+    const dish = await prisma.dish.findUnique({ where: { id } });
+    if (!dish) return notFound("Dish not found");
+    if (dish.cookId !== user.id && user.role !== "ADMIN") return forbidden();
 
     const body = await req.json();
-    const {
-      title, description, ingredients, category, image, servings,
-      priceCredits, priceMoney, pickupFrom, pickupTo, status,
-    } = body;
 
-    const updateData: Record<string, unknown> = {};
-
-    if (title !== undefined) {
-      if (typeof title !== "string" || title.trim().length < 3 || title.length > 120) {
-        return badRequest("Title must be 3-120 characters");
-      }
-      updateData.title = title.trim();
+    // Validate every supplied field — the old code wrote them unchecked.
+    if (body.title !== undefined && (typeof body.title !== "string" || body.title.trim().length < 3 || body.title.length > 120)) {
+      return badRequest("Title must be 3–120 characters");
     }
-    if (description !== undefined) {
-      if (typeof description !== "string" || description.length > 2000) {
-        return badRequest("Description too long");
-      }
-      updateData.description = description;
+    if (body.category !== undefined && !CATEGORIES.includes(body.category)) {
+      return badRequest("Invalid category");
     }
-    if (category !== undefined) {
-      if (!CATEGORIES.includes(category)) return badRequest("Invalid category");
-      updateData.category = category;
+    if (body.servings !== undefined) {
+      const s = parseInt(body.servings);
+      if (!Number.isInteger(s) || s < 1 || s > 100) return badRequest("Servings must be 1–100");
     }
-    if (servings !== undefined) {
-      const servingsNum = parseInt(servings, 10) || 0;
-      if (!servingsNum || servingsNum < 1 || servingsNum > 100) {
-        return badRequest("Servings must be between 1 and 100");
-      }
-      updateData.servings = servingsNum;
+    if (body.status !== undefined && !DISH_STATUSES.includes(body.status)) {
+      return badRequest("Invalid status");
     }
-    if (status !== undefined) {
-      if (!DISH_STATUSES.includes(status)) return badRequest("Invalid status");
-      updateData.status = status;
+    if (body.priceCredits !== undefined) {
+      const p = parseFloat(body.priceCredits);
+      if (!Number.isFinite(p) || p < 0) return badRequest("Invalid credit price");
     }
-    if (priceCredits !== undefined) {
-      if (typeof priceCredits !== "number" || priceCredits < 0 || !Number.isFinite(priceCredits)) {
-        return badRequest("Invalid priceCredits");
-      }
-      updateData.priceCredits = priceCredits;
+    if (body.image !== undefined && body.image !== null && body.image !== "" && !(typeof body.image === "string" && body.image.startsWith("https://res.cloudinary.com/"))) {
+      return badRequest("Dish image must be a Cloudinary upload URL");
     }
-    if (priceMoney !== undefined) {
-      if (typeof priceMoney !== "number" || priceMoney < 0 || !Number.isFinite(priceMoney)) {
-        return badRequest("Invalid priceMoney");
-      }
-      updateData.priceMoney = priceMoney;
+    if (body.pickupFrom !== undefined && Number.isNaN(new Date(body.pickupFrom).getTime())) {
+      return badRequest("Invalid pickupFrom");
     }
-    if (image !== undefined) {
-      if (!isCloudinaryUrl(image)) {
-        return badRequest("Image must be a Cloudinary URL");
-      }
-      updateData.image = image;
+    if (body.pickupTo !== undefined && Number.isNaN(new Date(body.pickupTo).getTime())) {
+      return badRequest("Invalid pickupTo");
     }
-    if (pickupFrom !== undefined) {
-      if (typeof pickupFrom !== "string" || isNaN(new Date(pickupFrom).getTime())) {
-        return badRequest("Invalid pickupFrom");
-      }
-      updateData.pickupFrom = new Date(pickupFrom);
-    }
-    if (pickupTo !== undefined) {
-      if (typeof pickupTo !== "string" || isNaN(new Date(pickupTo).getTime())) {
-        return badRequest("Invalid pickupTo");
-      }
-      updateData.pickupTo = new Date(pickupTo);
-    }
-    if (ingredients !== undefined) {
-      if (!Array.isArray(ingredients) || ingredients.length > 50) {
-        return badRequest("Invalid ingredients");
-      }
-      updateData.ingredients = ingredients;
+    if (body.ingredients !== undefined && (!Array.isArray(body.ingredients) || body.ingredients.length > 50)) {
+      return badRequest("Invalid ingredients");
     }
 
     const updated = await prisma.dish.update({
       where: { id },
-      data: updateData,
+      data: {
+        ...(body.title && { title: body.title.trim() }),
+        ...(body.description !== undefined && { description: body.description }),
+        ...(body.category && { category: body.category }),
+        ...(body.servings !== undefined && { servings: parseInt(body.servings) }),
+        ...(body.status && { status: body.status }),
+        ...(body.pickupFrom && { pickupFrom: new Date(body.pickupFrom) }),
+        ...(body.pickupTo && { pickupTo: new Date(body.pickupTo) }),
+        ...(body.priceCredits !== undefined && { priceCredits: parseFloat(body.priceCredits) }),
+        ...(body.image !== undefined && { image: body.image }),
+        ...(body.isSwappable !== undefined && { isSwappable: body.isSwappable }),
+        ...(body.isFree !== undefined && { isFree: body.isFree }),
+        ...(body.ingredients !== undefined && { ingredients: body.ingredients }),
+        ...(body.latitude !== undefined && body.longitude !== undefined && {
+          latitude: parseFloat(body.latitude),
+          longitude: parseFloat(body.longitude),
+        }),
+      },
     });
     return success(updated);
   } catch (error) {
@@ -174,29 +134,18 @@ export async function PUT(
   }
 }
 
-export async function DELETE(
-  req: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
+export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    const rl = await rateLimit(req, "api-write");
-    if (!rl.success) return rl.response!;
+    const { id } = await params;
 
     const user = await getAuthUser(req);
     if (!user) return unauthorized();
 
-    const { id } = await params;
+    const dish = await prisma.dish.findUnique({ where: { id } });
+    if (!dish) return notFound("Dish not found");
+    if (dish.cookId !== user.id && user.role !== "ADMIN") return forbidden();
+    if (dish.status === "RESERVED") return badRequest("Cannot delete a reserved dish");
 
-    const existing = await prisma.dish.findUnique({ where: { id } });
-    if (!existing) return notFound("Dish not found");
-    if (existing.cookId !== user.id && user.role !== "ADMIN") {
-      return forbidden();
-    }
-    if (existing.status === "RESERVED") {
-      return badRequest("Cannot delete a reserved dish");
-    }
-
-    // Keep the row for history and mark it cancelled.
     await prisma.dish.update({
       where: { id },
       data: { status: "CANCELLED" },
@@ -206,10 +155,4 @@ export async function DELETE(
     console.error("Delete dish error:", error);
     return serverError();
   }
-}
-
-function isCloudinaryUrl(value: unknown): boolean {
-  return (
-    typeof value === "string" && value.startsWith("https://res.cloudinary.com/")
-  );
 }

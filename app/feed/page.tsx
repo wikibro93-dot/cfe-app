@@ -11,6 +11,7 @@ import { AdvancedSearch, type SearchFilters } from "@/components/ui/AdvancedSear
 import dynamic from "next/dynamic";
 import toast from "react-hot-toast";
 import { useRouter } from "next/navigation";
+import { getFeedEmptyState } from "@/lib/public-feed";
 
 // Lazy-load map to avoid SSR issues
 const DishMap = dynamic(
@@ -42,14 +43,13 @@ async function fetchDishesByBounds(bounds: { north: number; south: number; east:
     east: bounds.east.toString(),
     west: bounds.west.toString(),
   });
-  
   const res = await fetch(`/api/dishes/bounds?${params}`);
   if (!res.ok) throw new Error("Failed to load dishes in bounds");
   return res.json();
 }
 
 export default function FeedPage() {
-  const { userLocation, setUserLocation, radius, setRadius } = useAppStore();
+  const { user, userLocation, setUserLocation, radius, setRadius } = useAppStore();
   const [filters, setFilters] = useState<SearchFilters>(DEFAULT_FILTERS);
   const [viewMode, setViewMode] = useState<"grid" | "map">("grid");
   const [locating, setLocating] = useState(false);
@@ -59,11 +59,13 @@ export default function FeedPage() {
 
   // Grid view: use radius-based API
   const queryParams = new URLSearchParams({
-    ...(userLocation ? {
-      lat: userLocation.lat.toString(),
-      lng: userLocation.lng.toString(),
-      radius: filters.radius.toString(),
-    } : {}),
+    ...(userLocation
+      ? {
+          lat: userLocation.lat.toString(),
+          lng: userLocation.lng.toString(),
+          radius: filters.radius.toString(),
+        }
+      : {}),
     ...(filters.category !== "ALL" ? { category: filters.category } : {}),
     ...(filters.search ? { search: filters.search } : {}),
     ...(filters.isFree ? { isFree: "true" } : {}),
@@ -81,7 +83,10 @@ export default function FeedPage() {
   });
 
   const handleLocate = useCallback(() => {
-    if (!navigator.geolocation) { toast.error("Geolocation not supported"); return; }
+    if (!navigator.geolocation) {
+      toast.error("Geolocation not supported");
+      return;
+    }
     setLocating(true);
     navigator.geolocation.getCurrentPosition(
       (pos) => {
@@ -89,11 +94,16 @@ export default function FeedPage() {
         setLocating(false);
         toast.success("Location updated!");
       },
-      () => { setLocating(false); toast.error("Could not get location"); }
+      () => {
+        setLocating(false);
+        toast.error("Could not get location");
+      }
     );
   }, [setUserLocation]);
 
-  useEffect(() => { if (!userLocation) handleLocate(); }, []);
+  useEffect(() => {
+    if (!userLocation) handleLocate();
+  }, []);
 
   const handleFiltersChange = (f: SearchFilters) => {
     setFilters(f);
@@ -105,18 +115,19 @@ export default function FeedPage() {
     try {
       setIsMapLoading(true);
       const data = await fetchDishesByBounds(bounds);
-      const markers = data.dishes?.map((d: any) => ({
-        id: d.id,
-        lat: d.latitude,
-        lng: d.longitude,
-        title: d.title,
-        category: d.category,
-        status: d.status,
-        cookName: d.cook?.name ?? "",
-        priceCredits: d.priceCredits,
-        isFree: d.isFree,
-        image: d.image,
-      })) || [];
+      const markers =
+        data.dishes?.map((d: any) => ({
+          id: d.id,
+          lat: d.latitude,
+          lng: d.longitude,
+          title: d.title,
+          category: d.category,
+          status: d.status,
+          cookName: d.cook?.name ?? "",
+          priceCredits: d.priceCredits,
+          isFree: d.isFree,
+          image: d.image,
+        })) || [];
       setMapMarkers(markers);
     } catch (error) {
       console.error("Error fetching dishes by bounds:", error);
@@ -128,6 +139,13 @@ export default function FeedPage() {
 
   const dishes = data?.dishes || [];
   const total = data?.pagination?.total || dishes.length;
+
+  // Public feed preview (B3): distinguish "no dishes at all" from "no
+  // dishes match the active filters" (see lib/public-feed.ts).
+  const emptyState = getFeedEmptyState({
+    totalAvailable: total,
+    hasActiveFilters: JSON.stringify(filters) !== JSON.stringify(DEFAULT_FILTERS),
+  });
 
   return (
     <div>
@@ -141,10 +159,7 @@ export default function FeedPage() {
               className="p-2 rounded-xl hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
               title={viewMode === "grid" ? "Map view" : "Grid view"}
             >
-              {viewMode === "grid"
-                ? <Map size={18} className="text-stone-500" />
-                : <Grid3X3 size={18} className="text-stone-500" />
-              }
+              {viewMode === "grid" ? <Map size={18} className="text-stone-500" /> : <Grid3X3 size={18} className="text-stone-500" />}
             </button>
             <button
               onClick={handleLocate}
@@ -156,6 +171,15 @@ export default function FeedPage() {
           </div>
         }
       />
+
+      {!user && (
+        <div className="px-4 pt-3">
+          <div className="bg-green-50 dark:bg-green-950 border border-green-200 dark:border-green-800 rounded-2xl p-3 flex items-center justify-between gap-3">
+            <p className="text-sm text-green-800 dark:text-green-300">Browsing as a guest — sign in to request swaps and post dishes.</p>
+            <Button size="sm" onClick={() => router.push("/login")}>Sign in</Button>
+          </div>
+        </div>
+      )}
 
       <div className="px-4 pt-4 space-y-3 sticky top-16 z-30 bg-stone-50/90 dark:bg-stone-950/90 backdrop-blur pb-3">
         <AdvancedSearch
@@ -198,12 +222,26 @@ export default function FeedPage() {
               {Array.from({ length: 6 }).map((_, i) => <DishCardSkeleton key={i} />)}
             </div>
           ) : dishes.length === 0 ? (
-            <div className="text-center py-16">
-              <div className="text-5xl mb-4 animate-float">🍽️</div>
-              <h3 className="font-bold text-stone-700 dark:text-stone-300 mb-1">No dishes found</h3>
-              <p className="text-sm text-stone-400">Try adjusting your filters or radius</p>
-              <Button className="mt-4" onClick={() => router.push("/post")}>Post a Dish</Button>
-            </div>
+            emptyState === "no-results" ? (
+              <div className="text-center py-16">
+                <div className="text-5xl mb-4 animate-float">🔍</div>
+                <h3 className="font-bold text-stone-700 dark:text-stone-300 mb-1">No dishes match your filters</h3>
+                <p className="text-sm text-stone-400">Try adjusting your filters or radius</p>
+                <Button className="mt-4" onClick={() => setFilters(DEFAULT_FILTERS)}>Clear filters</Button>
+              </div>
+            ) : (
+              <div className="text-center py-16">
+                <div className="text-5xl mb-4 animate-float">🍽️</div>
+                <h3 className="font-bold text-stone-700 dark:text-stone-300 mb-1">No dishes yet</h3>
+                <p className="text-sm text-stone-400">Be the first to share a dish with your neighbours.</p>
+                <Button className="mt-4" onClick={() => router.push(user ? "/post" : "/login")}>Post the first dish</Button>
+                {!user && (
+                  <p className="text-sm text-stone-400 mt-4">
+                    <button onClick={() => router.push("/login")} className="text-green-600 font-medium hover:underline">Sign in</button> to post a dish and request swaps.
+                  </p>
+                )}
+              </div>
+            )
           ) : (
             <>
               <p className="text-xs text-stone-400 font-semibold mb-3">{total} dishes found</p>

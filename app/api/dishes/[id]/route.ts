@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { prisma } from "@/lib/db";
 import { getAuthUser, unauthorized, notFound, success, serverError, badRequest, forbidden } from "@/lib/middleware";
 import { rateLimit } from "@/lib/ratelimit";
+import { toPublicDish, canRevealExactAddress } from "@/lib/public-feed";
 
 const CATEGORIES = [
   "MAIN_COURSE", "APPETIZER", "DESSERT", "BREAKFAST", "SNACK",
@@ -12,6 +13,7 @@ const DISH_STATUSES = ["AVAILABLE", "RESERVED", "PICKED_UP", "COMPLETED", "CANCE
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params;
+    const user = await getAuthUser(req);
     const dish = await prisma.dish.findUnique({
       where: { id },
       include: {
@@ -33,16 +35,21 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
         },
       },
     });
-
     if (!dish) return notFound("Dish not found");
-
     // Increment view count
     await prisma.dish.update({
       where: { id },
       data: { viewCount: { increment: 1 } },
     });
-
-    return success(dish);
+    // Public feed preview (B3): the exact pickup address is revealed only
+    // to the dish's cook or to an authenticated participant in a swap for
+    // this dish. Everyone else gets approximate coordinates for the map and
+    // no exact address (see lib/public-feed.ts).
+    return success(
+      toPublicDish(dish, {
+        revealExactAddress: canRevealExactAddress({ userId: user?.id ?? null, dish }),
+      }),
+    );
   } catch (error) {
     console.error("Get dish error:", error);
     return serverError();
@@ -64,7 +71,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
 
     const body = await req.json();
 
-    // Validate every supplied field — the old code wrote them unchecked.
+    // Validate every supplied field – the old code wrote them unchecked.
     if (body.title !== undefined && (typeof body.title !== "string" || body.title.trim().length < 3 || body.title.length > 120)) {
       return badRequest("Title must be 3–120 characters");
     }
@@ -119,13 +126,16 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
 
     return success(updated);
   } catch (error) {
-    console.error("Update dish error:", error);
-    return serverError();
+    console.error("Error updating dish:", error);
+    return serverError("Failed to update dish");
   }
 }
 
 export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
+    const rl = await rateLimit(req, "api-write");
+    if (!rl.success) return rl.response!;
+
     const { id } = await params;
     const user = await getAuthUser(req);
     if (!user) return unauthorized();
@@ -133,16 +143,11 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     const dish = await prisma.dish.findUnique({ where: { id } });
     if (!dish) return notFound("Dish not found");
     if (dish.cookId !== user.id && user.role !== "ADMIN") return forbidden();
-    if (dish.status === "RESERVED") return badRequest("Cannot delete a reserved dish");
 
-    await prisma.dish.update({
-      where: { id },
-      data: { status: "CANCELLED" },
-    });
-
-    return success({ message: "Dish cancelled" });
+    await prisma.dish.delete({ where: { id } });
+    return success({ deleted: true });
   } catch (error) {
-    console.error("Delete dish error:", error);
-    return serverError();
+    console.error("Error deleting dish:", error);
+    return serverError("Failed to delete dish");
   }
 }

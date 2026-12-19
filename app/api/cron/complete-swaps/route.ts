@@ -51,6 +51,7 @@ export async function GET(request: NextRequest) {
     select: { id: true, dishId: true, buyerId: true, cookId: true },
   });
   let autoCompleted = 0;
+    const dishIds: string[] = due.map((s: { dishId: string }) => s.dishId);
   if (due.length > 0) {
     const result = await prisma.$transaction(async (tx: any) => {
       const completed = await tx.swap.updateMany({
@@ -58,7 +59,7 @@ export async function GET(request: NextRequest) {
         data: { status: "COMPLETED" },
       });
       await tx.dish.updateMany({
-        where: { id: { in: due.map((s) => s.dishId) }, status: "PICKED_UP" },
+        where: { id: { in: dishIds }, status: "PICKED_UP" },
         data: { status: "COMPLETED" },
       });
       return completed;

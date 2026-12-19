@@ -1,12 +1,22 @@
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/db";
 import { getAuthUser, unauthorized, notFound, success, serverError, badRequest, forbidden } from "@/lib/middleware";
-import { toPublicDish, canRevealExactAddress } from "@/lib/public-feed";
+import { rateLimit } from "@/lib/ratelimit";
+import { canRevealExactAddress, toPublicDish } from "@/lib/public-feed";
 
-export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+const CATEGORIES = [
+  "MAIN_COURSE", "APPETIZER", "DESSERT", "BREAKFAST", "SNACK",
+  "BEVERAGE", "BAKED_GOODS", "SOUP", "SALAD", "OTHER",
+];
+
+const DISH_STATUSES = ["AVAILABLE", "RESERVED", "COMPLETED", "CANCELLED"];
+
+export async function GET(
+  req: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
   try {
     const { id } = await params;
-    const user = await getAuthUser(req);
 
     const dish = await prisma.dish.findUnique({
       where: { id },
@@ -17,6 +27,10 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
             name: true,
             avatar: true,
             isVerifiedCook: true,
+            badges: true,
+            totalSwaps: true,
+            totalDishes: true,
+            createdAt: true,
           },
         },
         swaps: {
@@ -31,23 +45,26 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
         },
       },
     });
-
     if (!dish) return notFound("Dish not found");
 
-    // Increment view count
-    await prisma.dish.update({
-      where: { id },
-      data: { viewCount: { increment: 1 } },
-    });
+    // Track views, silently.
+    try {
+      await prisma.dish.update({
+        where: { id },
+        data: { viewCount: { increment: 1 } },
+      });
+    } catch {
+      // Ignore view-count errors.
+    }
 
-    // Public feed preview (B3): the exact pickup address is revealed only
-    // to the dish's cook or to an authenticated participant in a swap for
-    // this dish. Everyone else gets approximate coordinates for the map and
-    // no exact address (see lib/public-feed.ts).
+    // Public feed preview (B3): the exact pickup address is revealed
+    // only to the cook or an authenticated swap participant; everyone
+    // else gets approximate coordinates and no address.
+    const user = await getAuthUser(req);
     return success(
       toPublicDish(dish, {
         revealExactAddress: canRevealExactAddress({ userId: user?.id ?? null, dish }),
-      }),
+      })
     );
   } catch (error) {
     console.error("Get dish error:", error);
@@ -55,151 +72,144 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   }
 }
 
-export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+export async function PUT(
+  req: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
   try {
-    const { id } = await params;
+    const rl = await rateLimit(req, "api-write");
+    if (!rl.success) return rl.response!;
+
     const user = await getAuthUser(req);
     if (!user) return unauthorized();
 
-    const dish = await prisma.dish.findUnique({ where: { id } });
-    if (!dish) return notFound("Dish not found");
+    const { id } = await params;
 
-    // Only the cook or admin can update
-    if (dish.cookId !== user.id && user.role !== "ADMIN") {
+    const existing = await prisma.dish.findUnique({ where: { id } });
+    if (!existing) return notFound("Dish not found");
+    if (existing.cookId !== user.id && user.role !== "ADMIN") {
       return forbidden();
     }
 
     const body = await req.json();
     const {
-      title,
-      description,
-      ingredients,
-      category,
-      image,
-      servings,
-      quantity,
-      unit,
-      priceCredits,
-      priceMoney,
-      currency,
-      pickupFrom,
-      pickupTo,
-      latitude,
-      longitude,
-      address,
-      city,
-      country,
-      isSwappable,
-      isFree,
-      tags,
-      status,
+      title, description, ingredients, category, image, servings,
+      priceCredits, priceMoney, pickupFrom, pickupTo, status,
     } = body;
 
-    // Validation
-    if (title !== undefined && (typeof title !== "string" || title.trim().length < 3)) {
-      return badRequest("Title must be at least 3 characters");
-    }
-    if (servings !== undefined && (typeof servings !== "number" || servings < 1 || servings > 100)) {
-      return badRequest("Servings must be between 1 and 100");
-    }
-    if (pickupFrom && pickupTo) {
-      const from = new Date(pickupFrom);
-      const to = new Date(pickupTo);
-      if (isNaN(from.getTime()) || isNaN(to.getTime())) {
-        return badRequest("Invalid pickup window");
+    const updateData: Record<string, unknown> = {};
+
+    if (title !== undefined) {
+      if (typeof title !== "string" || title.trim().length < 3 || title.length > 120) {
+        return badRequest("Title must be 3-120 characters");
       }
-      if (from >= to) {
-        return badRequest("Pickup start must be before pickup end");
+      updateData.title = title.trim();
+    }
+    if (description !== undefined) {
+      if (typeof description !== "string" || description.length > 2000) {
+        return badRequest("Description too long");
       }
+      updateData.description = description;
     }
-    if (latitude !== undefined && latitude !== null && (typeof latitude !== "number" || latitude < -90 || latitude > 90)) {
-      return badRequest("Invalid latitude");
+    if (category !== undefined) {
+      if (!CATEGORIES.includes(category)) return badRequest("Invalid category");
+      updateData.category = category;
     }
-    if (longitude !== undefined && longitude !== null && (typeof longitude !== "number" || longitude < -180 || longitude > 180)) {
-      return badRequest("Invalid longitude");
+    if (servings !== undefined) {
+      const servingsNum = parseInt(servings, 10) || 0;
+      if (!servingsNum || servingsNum < 1 || servingsNum > 100) {
+        return badRequest("Servings must be between 1 and 100");
+      }
+      updateData.servings = servingsNum;
     }
-    if (ingredients !== undefined && (!Array.isArray(ingredients) || ingredients.length > 50)) {
-      return badRequest("Ingredients must be an array of at most 50 items");
+    if (status !== undefined) {
+      if (!DISH_STATUSES.includes(status)) return badRequest("Invalid status");
+      updateData.status = status;
     }
-    if (tags !== undefined && (!Array.isArray(tags) || tags.length > 20)) {
-      return badRequest("Tags must be an array of at most 20 items");
+    if (priceCredits !== undefined) {
+      if (typeof priceCredits !== "number" || priceCredits < 0 || !Number.isFinite(priceCredits)) {
+        return badRequest("Invalid priceCredits");
+      }
+      updateData.priceCredits = priceCredits;
     }
-    if (description !== undefined && description.length > 2000) {
-      return badRequest("Description must be at most 2000 characters");
+    if (priceMoney !== undefined) {
+      if (typeof priceMoney !== "number" || priceMoney < 0 || !Number.isFinite(priceMoney)) {
+        return badRequest("Invalid priceMoney");
+      }
+      updateData.priceMoney = priceMoney;
     }
-    if (category !== undefined && !["MAIN_COURSE", "APPETIZER", "DESSERT", "BREAKFAST", "SNACK", "BEVERAGE", "BAKED_GOODS", "SOUP", "SALAD", "OTHER"].includes(category)) {
-      return badRequest("Invalid category");
+    if (image !== undefined) {
+      if (!isCloudinaryUrl(image)) {
+        return badRequest("Image must be a Cloudinary URL");
+      }
+      updateData.image = image;
     }
-    if (status !== undefined && !["AVAILABLE", "RESERVED", "PICKED_UP", "COMPLETED", "CANCELLED", "EXPIRED"].includes(status)) {
-      return badRequest("Invalid status");
+    if (pickupFrom !== undefined) {
+      if (typeof pickupFrom !== "string" || isNaN(new Date(pickupFrom).getTime())) {
+        return badRequest("Invalid pickupFrom");
+      }
+      updateData.pickupFrom = new Date(pickupFrom);
+    }
+    if (pickupTo !== undefined) {
+      if (typeof pickupTo !== "string" || isNaN(new Date(pickupTo).getTime())) {
+        return badRequest("Invalid pickupTo");
+      }
+      updateData.pickupTo = new Date(pickupTo);
+    }
+    if (ingredients !== undefined) {
+      if (!Array.isArray(ingredients) || ingredients.length > 50) {
+        return badRequest("Invalid ingredients");
+      }
+      updateData.ingredients = ingredients;
     }
 
     const updated = await prisma.dish.update({
       where: { id },
-      data: {
-        ...(title !== undefined && { title: title.trim() }),
-        ...(description !== undefined && { description: description.trim() }),
-        ...(ingredients !== undefined && { ingredients }),
-        ...(category !== undefined && { category }),
-        ...(image !== undefined && { image }),
-        ...(servings !== undefined && { servings }),
-        ...(quantity !== undefined && { quantity }),
-        ...(unit !== undefined && { unit }),
-        ...(priceCredits !== undefined && { priceCredits }),
-        ...(priceMoney !== undefined && { priceMoney }),
-        ...(currency !== undefined && { currency }),
-        ...(pickupFrom !== undefined && { pickupFrom: new Date(pickupFrom) }),
-        ...(pickupTo !== undefined && { pickupTo: new Date(pickupTo) }),
-        ...(latitude !== undefined && { latitude }),
-        ...(longitude !== undefined && { longitude }),
-        ...(address !== undefined && { address }),
-        ...(city !== undefined && { city }),
-        ...(country !== undefined && { country }),
-        ...(isSwappable !== undefined && { isSwappable }),
-        ...(isFree !== undefined && { isFree }),
-        ...(tags !== undefined && { tags }),
-        ...(status !== undefined && { status }),
-      },
-      include: {
-        cook: { select: { id: true, name: true, avatar: true, isVerifiedCook: true } },
-      },
+      data: updateData,
     });
-
     return success(updated);
   } catch (error) {
     console.error("Update dish error:", error);
-    return serverError("Failed to update dish");
+    return serverError();
   }
 }
 
-export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+export async function DELETE(
+  req: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
   try {
-    const { id } = await params;
+    const rl = await rateLimit(req, "api-write");
+    if (!rl.success) return rl.response!;
+
     const user = await getAuthUser(req);
     if (!user) return unauthorized();
 
-    const dish = await prisma.dish.findUnique({ where: { id } });
-    if (!dish) return notFound("Dish not found");
+    const { id } = await params;
 
-    // Only the cook or admin can delete
-    if (dish.cookId !== user.id && user.role !== "ADMIN") {
+    const existing = await prisma.dish.findUnique({ where: { id } });
+    if (!existing) return notFound("Dish not found");
+    if (existing.cookId !== user.id && user.role !== "ADMIN") {
       return forbidden();
     }
-
-    // Cannot delete a dish that is reserved (has active swaps)
-    if (dish.status === "RESERVED") {
+    if (existing.status === "RESERVED") {
       return badRequest("Cannot delete a reserved dish");
     }
 
-    // Soft delete: mark as cancelled instead of hard delete
+    // Keep the row for history and mark it cancelled.
     await prisma.dish.update({
       where: { id },
       data: { status: "CANCELLED" },
     });
-
     return success({ message: "Dish cancelled" });
   } catch (error) {
     console.error("Delete dish error:", error);
-    return serverError("Failed to delete dish");
+    return serverError();
   }
+}
+
+function isCloudinaryUrl(value: unknown): boolean {
+  return (
+    typeof value === "string" && value.startsWith("https://res.cloudinary.com/")
+  );
 }

@@ -25,8 +25,8 @@ jobs:
       - name: Install dependencies
         run: npm ci
       - name: Generate Prisma Client
-        # app/api/dishes/route.ts imports DishStatus from @prisma/client, so
-        # the test job must generate the client before running Jest.
+        # npm ci does not generate the Prisma Client, but the app imports it
+        # from @prisma/client, so generate it before running Jest.
         run: npx prisma generate
       - name: Test
         run: npm run test:ci

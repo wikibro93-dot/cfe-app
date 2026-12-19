@@ -81,12 +81,14 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         // Either party can confirm pickup
         if (swap.buyerId !== user.id && swap.cookId !== user.id) return forbidden();
         if (swap.status !== "CONFIRMED") return badRequest("Swap must be confirmed first");
+              const pickedUpAt = new Date();
+              const autoCompleteAt = new Date(pickedUpAt.getTime() + 48 * 60 * 60 * 1000);
 
         const pickupClaimed = await prisma.$transaction(async (tx: any) => {
           // Update swap
           const claimed = await tx.swap.updateMany({
             where: { id, status: "CONFIRMED" },
-            data: { status: "PICKED_UP", pickedUpAt: new Date() },
+            data: { status: "PICKED_UP", pickedUpAt, autoCompleteAt },
           });
           // The conditional update above is the authoritative guard: only the winner claims the swap.
           if (claimed.count !== 1) return false;
@@ -210,10 +212,12 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
       case "rate": {
         if (swap.buyerId !== user.id) return forbidden();
-        if (swap.status !== "PICKED_UP") return badRequest("Can only rate after pickup");
+        if (swap.status !== "PICKED_UP" && swap.status !== "COMPLETED") return badRequest("Can only rate after pickup");
         if (!score || score < 1 || score > 5) return badRequest("Score must be 1-5");
         if (typeof comment === "string" && comment.length > 1000) return badRequest("Comment must be at most 1000 characters");
         if (swap.rating) return badRequest("Already rated");
+              if (swap.status === "COMPLETED" && Date.now() - new Date(swap.updatedAt).getTime() > 7 * 24 * 60 * 60 * 1000)
+                        return badRequest("Rating window expired");
 
         await prisma.$transaction(async (tx: any) => {
           await tx.rating.create({

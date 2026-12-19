@@ -115,6 +115,8 @@ model Swap {
   message      String?
   confirmedAt  DateTime?
   pickedUpAt   DateTime?
+    autoCompleteAt DateTime?
+      reminderSentAt DateTime?
   cancelledAt  DateTime?
   cancelReason String?
   // Latest buyer location, updated by POST /api/swaps/[id]/location.

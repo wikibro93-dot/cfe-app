@@ -105,7 +105,7 @@ export default function LoginPage() {
       })
       .catch((err) => {
         console.error("Sign-in redirect error:", err);
-        toast.error("Sign-in failed — please try again");
+        toast.error(`Sign-in failed (${err.code || "unknown"}) — please try again`);
       });
   }, [finishSignIn]);
 

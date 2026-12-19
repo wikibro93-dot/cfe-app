@@ -13,6 +13,8 @@ import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { translations, type Language } from "@/lib/i18n";
 import { CURRENCIES, type CurrencyCode } from "@/lib/currency";
 import Link from "next/link";
+import { signOut } from "firebase/auth";
+import { getFirebaseAuth } from "@/lib/firebase-client";
 
 const BADGE_EMOJI: Record<string, string> = {
   top_donor: "💚 Top Donor",
@@ -78,7 +80,11 @@ export default function ProfilePage() {
     }
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    const auth = getFirebaseAuth();
+    if (auth) {
+      await signOut(auth);
+    }
     logout();
     router.replace("/login");
   };

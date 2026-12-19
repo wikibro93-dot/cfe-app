@@ -369,7 +369,7 @@ describe("PATCH /api/swaps/[id]", () => {
   });
 
   describe("pickup", () => {
-    beforeEach() => {
+    beforeEach(() => {
       mockPrisma.swap.updateMany.mockResolvedValue({ count: 1 });
     });
   

@@ -1,19 +1,35 @@
 import type { Metadata, Viewport } from "next";
-import { Nunito, Playfair_Display } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 import { Providers } from "./providers";
 import { Toaster } from "react-hot-toast";
 
-const nunito = Nunito({
-  subsets: ["latin"],
+// Self-hosted fonts (vendored woff2 in app/fonts/, OFL license).
+// Replaces next/font/google: Turbopack fails the build when the Google Fonts
+// fetch returns an unparseable URL, surfacing as
+// "Module not found: Can't resolve '@vercel/turbopack-next/internal/font/google/font'".
+// Local files remove the build-time network dependency entirely.
+const nunito = localFont({
+  src: [
+    { path: "./fonts/nunito-latin-300-normal.woff2", weight: "300", style: "normal" },
+    { path: "./fonts/nunito-latin-400-normal.woff2", weight: "400", style: "normal" },
+    { path: "./fonts/nunito-latin-500-normal.woff2", weight: "500", style: "normal" },
+    { path: "./fonts/nunito-latin-600-normal.woff2", weight: "600", style: "normal" },
+    { path: "./fonts/nunito-latin-700-normal.woff2", weight: "700", style: "normal" },
+    { path: "./fonts/nunito-latin-800-normal.woff2", weight: "800", style: "normal" },
+  ],
   variable: "--font-nunito",
-  weight: ["300", "400", "500", "600", "700", "800"],
+  display: "swap",
 });
 
-const playfair = Playfair_Display({
-  subsets: ["latin"],
+const playfair = localFont({
+  src: [
+    { path: "./fonts/playfair-display-latin-400-normal.woff2", weight: "400", style: "normal" },
+    { path: "./fonts/playfair-display-latin-600-normal.woff2", weight: "600", style: "normal" },
+    { path: "./fonts/playfair-display-latin-700-normal.woff2", weight: "700", style: "normal" },
+  ],
   variable: "--font-playfair",
-  weight: ["400", "600", "700"],
+  display: "swap",
 });
 
 export const metadata: Metadata = {

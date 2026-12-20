@@ -1,9 +1,26 @@
 import { NextRequest } from "next/server";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { getAuthUser, unauthorized, success, serverError, badRequest } from "@/lib/middleware";
 import { getBoundingBox } from "@/lib/geo";
 import { rateLimit } from "@/lib/ratelimit";
 import { toPublicDish } from "@/lib/public-feed";
+
+type DishWithCook = Prisma.DishGetPayload<{
+  include: {
+    cook: {
+      select: {
+        id: true;
+        name: true;
+        avatar: true;
+        isVerifiedCook: true;
+        badges: true;
+        totalSwaps: true;
+      };
+    };
+    _count: { select: { swaps: true } };
+  };
+}>;
 
 const CATEGORIES = [
   "MAIN_COURSE", "APPETIZER", "DESSERT", "BREAKFAST", "SNACK",
@@ -121,7 +138,7 @@ export async function GET(req: NextRequest) {
     // coordinates or the exact pickup address for someone else's dish.
     // The cook still sees the exact address of their own dish.
     const authViewer = requester ?? (await getAuthUser(req));
-    const publicDishes = dishes.map((dish) =>
+    const publicDishes = dishes.map((dish: DishWithCook) =>
       toPublicDish(dish, { revealExactAddress: authViewer?.id === dish.cookId })
     );
 

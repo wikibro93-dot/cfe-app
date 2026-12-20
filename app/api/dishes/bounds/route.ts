@@ -1,8 +1,25 @@
 import { NextRequest } from "next/server";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { success, badRequest, serverError } from "@/lib/middleware";
 import { rateLimit } from "@/lib/ratelimit";
 import { toPublicDish } from "@/lib/public-feed";
+
+type BoundsDish = Prisma.DishGetPayload<{
+  include: {
+    cook: {
+      select: {
+        id: true;
+        name: true;
+        avatar: true;
+        isVerifiedCook: true;
+        badges: true;
+        totalSwaps: true;
+      };
+    };
+    _count: { select: { swaps: true } };
+  };
+}>;
 
 export async function GET(req: NextRequest) {
   try {
@@ -58,7 +75,7 @@ export async function GET(req: NextRequest) {
 
     // Public feed preview (B3): approximate coordinates for map display and
     // no exact pickup address in map responses (see lib/public-feed.ts).
-    const publicDishes = dishes.map((dish) => toPublicDish(dish));
+    const publicDishes = dishes.map((dish: BoundsDish) => toPublicDish(dish));
 
     return success({
       dishes: publicDishes,

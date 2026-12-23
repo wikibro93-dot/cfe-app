@@ -469,6 +469,7 @@ describe("GET /api/users/notifications", () => {
       { id: "n2", read: true },
       { id: "n3", read: false },
     ]);
+    mockPrisma.notification.count.mockResolvedValue(2);
   });
 
   it("returns 401 without auth", async () => {

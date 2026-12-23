@@ -46,11 +46,13 @@ export async function PATCH(req: NextRequest) {
 
     const { searchParams } = new URL(req.url);
     const notificationId = searchParams.get("id");
+
     if (!notificationId) return badRequest("Notification ID is required");
 
     const notification = await prisma.notification.findUnique({
       where: { id: notificationId },
     });
+
     if (!notification) return notFound("Notification not found");
     if (notification.userId !== user.id) return forbidden();
 

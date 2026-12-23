@@ -421,6 +421,21 @@ export function DishMap({
   );
 }
 
+// Pickup pin icon: a plain HTML pin (divIcon), NOT Leaflet's default image
+// icon. The default icon needs a working iconUrl, and the bundled PNG import
+// resolves to undefined in the Turbopack production build, which makes
+// L.marker().addTo(map) throw "iconUrl not set" and silently kills every tap.
+// divIcon needs no image at all, matching the rest of the app (DishMap,
+// TrackMap, NavigateMap all use divIcon).
+function createPickupIcon(): L.DivIcon {
+  return L.divIcon({
+    html: `<div style="background:#16a34a;color:#fff;border:2px solid #fff;border-radius:9999px;width:32px;height:32px;display:flex;align-items:center;justify-content:center;font-size:18px;box-shadow:0 2px 8px rgba(0,0,0,0.3);">📍</div>`,
+    className: "",
+    iconSize: [32, 32],
+    iconAnchor: [16, 32],
+  });
+}
+
 // Pickup location picker for post/edit forms
 export function LocationPicker({
   value,
@@ -457,7 +472,7 @@ export function LocationPicker({
     }).addTo(map);
 
     const addMarker = (lat: number, lng: number) => {
-      const marker = L.marker([lat, lng], { draggable: true }).addTo(map);
+      const marker = L.marker([lat, lng], { draggable: true, icon: createPickupIcon() }).addTo(map);
       marker.on("dragend", () => {
         const pos = marker.getLatLng();
         onChange({ lat: pos.lat, lng: pos.lng });
@@ -529,7 +544,7 @@ export function LocationPicker({
     if (markerRef.current) {
       markerRef.current.setLatLng([value.lat, value.lng]);
     } else {
-      const marker = L.marker([value.lat, value.lng], { draggable: true }).addTo(map);
+      const marker = L.marker([value.lat, value.lng], { draggable: true, icon: createPickupIcon() }).addTo(map);
       marker.on("dragend", () => {
         const pos = marker.getLatLng();
         onChange({ lat: pos.lat, lng: pos.lng });

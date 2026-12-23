@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { prisma } from "@/lib/db";
 import { getAuthUser, unauthorized, notFound, success, serverError, badRequest, forbidden } from "@/lib/middleware";
 import { rateLimit } from "@/lib/ratelimit";
-import { canRevealExactAddress, toPublicDish } from "@/lib/public-feed";
+import { canRevealExactAddress, toPublicDish } from "@/lib/public-feed"; import { effectivePriceCredits, validateDishInput } from "@/lib/dish-validation";
 
 const CATEGORIES = [
   "MAIN_COURSE", "APPETIZER", "DESSERT", "BREAKFAST", "SNACK",

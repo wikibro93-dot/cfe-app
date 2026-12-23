@@ -5,6 +5,7 @@ import { MapPin, Navigation } from "lucide-react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { fixLeafletIcons } from "./leafletSetup";
+import { haversineDistance } from "@/lib/geo";
 
 // Dynamic import to avoid SSR issues with Leaflet
 let leafletLoaded = false;
@@ -441,14 +442,55 @@ export function LocationPicker({
   value,
   onChange,
   height = "220px",
+  address,
 }: {
   value: { lat: number; lng: number } | null;
   onChange: (loc: { lat: number; lng: number }) => void;
   height?: string;
+  address?: string;
 }) {
   const mapRef = useRef<HTMLDivElement>(null);
   const mapInstanceRef = useRef<any>(null);
   const markerRef = useRef<L.Marker | null>(null);
+  const [geocoded, setGeocoded] = useState<{ lat: number; lng: number; label: string } | null>(null);
+  const [pinFarFromAddress, setPinFarFromAddress] = useState<number | null>(null);
+
+  // B3: centre the map on the typed address (geocoded via Nominatim).
+  // The map no longer defaults to Islamabad once an address is entered.
+  useEffect(() => {
+    const query = (address ?? "").trim();
+    if (query.length < 4) {
+      setGeocoded(null);
+      return;
+    }
+    const handle = setTimeout(() => {
+      fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(query)}`, {
+        headers: { Accept: "application/json" },
+      })
+        .then((res) => (res.ok ? res.json() : []))
+        .then((results) => {
+          const first = results?.[0];
+          if (!first) return;
+          const lat = parseFloat(first.lat);
+          const lng = parseFloat(first.lon);
+          if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+          setGeocoded({ lat, lng, label: first.display_name ?? query });
+          mapInstanceRef.current?.setView([lat, lng], 15);
+        })
+        .catch(() => {});
+    }, 700);
+    return () => clearTimeout(handle);
+  }, [address]);
+
+  // B3: warn when the pin is far from the typed address.
+  useEffect(() => {
+    if (!geocoded || !value) {
+      setPinFarFromAddress(null);
+      return;
+    }
+    const km = haversineDistance(geocoded.lat, geocoded.lng, value.lat, value.lng);
+    setPinFarFromAddress(km > 5 ? km : null);
+  }, [geocoded, value]);
 
   useEffect(() => {
     if (!mapRef.current || typeof window === "undefined") return;
@@ -564,6 +606,16 @@ export function LocationPicker({
         style={{ height, width: "100%" }}
         className="rounded-xl overflow-hidden border border-stone-200"
       />
+      {geocoded && !value && (
+        <p className="text-xs font-medium text-green-700 bg-green-50 border border-green-200 rounded-lg px-2.5 py-2">
+          📍 Map centred on the typed address — tap the map to place the pin.
+        </p>
+      )}
+      {pinFarFromAddress !== null && (
+        <p className="text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-2">
+          ⚠️ Pin is {pinFarFromAddress.toFixed(1)} km from the typed address — drag the pin or tap the map near the address.
+        </p>
+      )}
     </div>
   );
 }

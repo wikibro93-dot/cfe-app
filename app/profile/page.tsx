@@ -28,7 +28,7 @@ export default function ProfilePage() {
   const { user, setUser, logout, setLanguage, setCurrency, language, currency, updateCredits } = useAppStore();
   const router = useRouter();
   const [editing, setEditing] = useState(false);
-  const [form, setForm] = useState({ name: user?.name || "", bio: user?.bio || "", phone: user?.phone || "" });
+  const [form, setForm] = useState({ name: user?.name || "", email: user?.email || "", bio: user?.bio || "", phone: user?.phone || "" });
   const [saving, setSaving] = useState(false);
 
   // Fetch current user data to get updated credits
@@ -55,7 +55,7 @@ export default function ProfilePage() {
   // initialised once, before the user has loaded).
   useEffect(() => {
     if (user && !editing) {
-      setForm({ name: user.name || "", bio: user.bio || "", phone: user.phone || "" });
+      setForm({ name: user.name || "", email: user.email || "", bio: user.bio || "", phone: user.phone || "" });
     }
   }, [user, editing]);
 
@@ -74,6 +74,11 @@ export default function ProfilePage() {
       toast.error("Enter a valid WhatsApp number (digits, optional leading +)");
       return;
     }
+    const email = form.email.trim();
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      toast.error("Enter a valid email address");
+      return;
+    }
     const normalizedPhone = phone ? normalizeWhatsAppNumber(phone) ?? "" : "";
     setSaving(true);
     try {
@@ -85,7 +90,18 @@ export default function ProfilePage() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message);
-      setUser({ ...user!, ...form, phone: normalizedPhone, language, currency });
+      // An added or changed email is stored unverified (the app has no
+      // email-verification flow); an unchanged email keeps its status.
+      const emailChanged = email.toLowerCase() !== (user!.email?.toLowerCase() ?? "");
+      setUser({
+        ...user!,
+        ...form,
+        email: email ? email.toLowerCase() : null,
+        emailVerified: emailChanged ? false : user!.emailVerified,
+        phone: normalizedPhone,
+        language,
+        currency,
+      });
       toast.success("Profile updated!");
       setEditing(false);
     } catch (err: any) {
@@ -124,6 +140,13 @@ export default function ProfilePage() {
             </span>
           )}
           {user.bio && <p className="text-sm text-stone-500 mt-2">{user.bio}</p>}
+          {user.email ? (
+            <p className="text-sm text-stone-500 mt-1">
+              {user.email} {user.emailVerified ? "(verified)" : "(not verified)"}
+            </p>
+          ) : (
+            <p className="text-sm text-stone-400 mt-1">No email added yet</p>
+          )}
           {/* Stats */}
           <div className="grid grid-cols-3 gap-4 mt-4 pt-4 border-t border-stone-50">
             {[
@@ -162,6 +185,16 @@ export default function ProfilePage() {
               value={form.name}
               onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
             />
+            <Input
+              label="Email"
+              value={form.email}
+              onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))}
+            />
+            <p className="text-xs text-stone-500">
+              {user.emailVerified && form.email.trim().toLowerCase() === (user.email ?? "").toLowerCase()
+                ? "Verified by your sign-in provider."
+                : "An address added here stays unverified — it is never used to sign you in."}
+            </p>
             <Textarea
               label="Bio"
               value={form.bio}

@@ -125,6 +125,7 @@ describe("POST /api/auth/social", () => {
       emailVerified: false,
       firebaseUid: "firebase-uid-1",
       authProvider: "FACEBOOK",
+      credits: 10,
     });
     const res = await social(
       makeReq("/api/auth/social", { method: "POST", body: { idToken: "tok" } })

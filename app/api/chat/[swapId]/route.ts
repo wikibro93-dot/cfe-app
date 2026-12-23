@@ -9,6 +9,7 @@ import {
   badRequest,
 } from "@/lib/middleware";
 import { rateLimit } from "@/lib/ratelimit";
+import { buildChatMessageNotification } from "@/lib/chat-notifications";
 
 // NOTE: chat is REST polling, not Socket.IO. Live push was removed (see
 // lib/socket.ts) because Vercel serverless cannot run a Socket.IO server.
@@ -76,6 +77,12 @@ export async function POST(
       include: {
         sender: { select: { id: true, name: true, avatar: true } },
       },
+    });
+
+    // P3(d): flag the other participant — without this, a chat message
+    // arrived silently and nothing indicated it.
+    await prisma.notification.create({
+      data: buildChatMessageNotification({ swap, sender: user, text: text.trim() }),
     });
 
     return success(

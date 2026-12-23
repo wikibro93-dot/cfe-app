@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter, useParams } from "next/navigation";
 import Link from "next/link";
 import { useAppStore } from "@/store/appStore";
@@ -31,6 +31,7 @@ export default function SwapDetailsPage() {
   const { user } = useAppStore();
   const router = useRouter();
   const swapId = params.id as string;
+  const queryClient = useQueryClient();
 
   const { data: swap, isLoading } = useQuery({
     queryKey: ["swap", swapId],
@@ -63,8 +64,13 @@ export default function SwapDetailsPage() {
       if (!res.ok) throw new Error(result.message || "Action failed");
 
       toast.success(result.message || "Action completed successfully");
-      // Refresh swap data
+      // P3(c): router.refresh() alone does not invalidate the react-query
+      // cache this page reads from, so after a pickup the badge stayed
+      // "Confirmed" and "Confirm Pickup" stayed clickable. Invalidate the
+      // swap (and the list) so the new status renders immediately.
       router.refresh();
+      await queryClient.invalidateQueries({ queryKey: ["swap", swapId] });
+      queryClient.invalidateQueries({ queryKey: ["swaps"] });
     } catch (err: any) {
       toast.error(err.message || "Failed to complete action");
     } finally {

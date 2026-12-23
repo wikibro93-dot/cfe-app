@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useCallback } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { MapPin, Navigation, Map, Grid3X3 } from "lucide-react";
 import { useAppStore } from "@/store/appStore";
@@ -90,11 +90,11 @@ export default function FeedPage() {
         setLocating(false);
         toast.success("Location updated!");
       },
-      () => { setLocating(false); toast.error("Could not get location"); }
+      () => { setLocating(false); }
     );
   }, [setUserLocation]);
 
-  useEffect(() => { if (!userLocation) handleLocate(); }, []);
+  // Location is requested only on demand ("Near me" / handleLocate), never on page load.
 
   const handleFiltersChange = (f: SearchFilters) => {
     setFilters(f);
@@ -240,7 +240,7 @@ export default function FeedPage() {
             )
           ) : (
             <>
-              <p className="text-xs text-stone-400 font-semibold mb-3">{total} dishes found</p>
+              <p className="text-xs text-stone-400 font-semibold mb-3">{total + " dishes found"}</p>
               <div className="grid grid-cols-2 gap-3">
                 {dishes.map((dish: any, i: number) => (
                   <div key={dish.id} style={{ animationDelay: `${i * 40}ms` }} className="animate-fade-in-up">

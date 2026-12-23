@@ -1,5 +1,4 @@
 "use client";
-
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAppStore } from "@/store/appStore";
 import { Header } from "@/components/layout/Header";
@@ -22,6 +21,9 @@ export default function NotificationsPage() {
       return res.json();
     },
     enabled: !!user,
+    // M3: poll so new chat and swap notifications appear while the app
+    // is open; the effect below syncs the header badge from each refetch.
+    refetchInterval: 15_000,
   });
 
   // Update notification count in store when data is fetched
@@ -60,12 +62,12 @@ export default function NotificationsPage() {
       case "SWAP_CANCELLED":
       case "SWAP_RATED":
       case "PICKUP_CONFIRMED":
-        if (notif.swapId) {
-          router.push(`/swaps/${notif.swapId}`);
-        }
+      case "CHAT_MESSAGE":
+        if (notif.swapId) router.push(`/swaps/${notif.swapId}`);
         break;
-      case "CREDITS_PURCHASED":
-      case "CREDITS_DONATED":
+      case "CREDITS_EARNED":
+      case "CREDITS_SPENT":
+      case "CREDITS_REFUNDED":
         router.push("/credits");
         break;
       default:
@@ -73,62 +75,79 @@ export default function NotificationsPage() {
     }
   };
 
-  const notifications = (data as any)?.notifications || [];
-  const unread = (data as any)?.unreadCount || 0;
+  if (!user) {
+    return (
+      <div className="min-h-screen bg-[#fff8e7]">
+        <Header />
+        <main className="max-w-2xl mx-auto px-4 py-10 text-center">
+          <p className="text-gray-600">Please log in to view notifications.</p>
+        </main>
+      </div>
+    );
+  }
+
+  const notifications = data?.notifications ?? [];
+  const unread = data?.unreadCount ?? notificationCount;
 
   return (
-    <div>
-      <Header title="Notifications" rightAction={
-        unread > 0 ? (
-          <Button variant="ghost" size="sm" onClick={markAllRead}>Mark all read</Button>
-        ) : undefined
-      } />
+    <div className="min-h-screen bg-[#fff8e7]">
+      <Header />
+      <main className="max-w-2xl mx-auto px-4 py-6">
+        <div className="flex items-center justify-between mb-4">
+          <h1 className="text-2xl font-bold text-[#333]">
+            Notifications {unread > 0 && <span className="ml-2 text-base bg-red-500 text-white px-2 py-0.5 rounded-full">{unread}</span>}
+          </h1>
+          {notifications.length > 0 && (
+            <Button variant="outline" onClick={markAllRead}>
+              Mark all read
+            </Button>
+          )}
+        </div>
 
-      <div className="px-4 pt-4 space-y-2">
         {isLoading ? (
-          <div className="space-y-3">
-            {[1, 2, 3].map((i) => <div key={i} className="h-16 animate-shimmer rounded-2xl" />)}
-          </div>
+          <p className="text-gray-500">Loading notifications...</p>
         ) : notifications.length === 0 ? (
-          <div className="text-center py-16">
-            <div className="text-5xl mb-4">🔔</div>
-            <h3 className="font-bold text-stone-700 mb-1">All caught up!</h3>
-            <p className="text-sm text-stone-400">No notifications yet</p>
-          </div>
+          <p className="text-gray-500 text-center py-10">No notifications yet.</p>
         ) : (
-          notifications.map((notif: any) => (
-            <div
-              key={notif.id}
-              onClick={() => handleNotificationClick(notif)}
-              className={`rounded-2xl p-4 border cursor-pointer transition-all hover:shadow-md ${
-                !notif.read ? "bg-green-50 border-green-100" : "bg-white border-stone-100"
-              }`}
-            >
-              <div className="flex items-start gap-3">
-                <span className="text-xl shrink-0">
-                  {notif.type === "SWAP_REQUEST" ? "🔄" :
-                   notif.type === "SWAP_CONFIRMED" ? "✅" :
-                   notif.type === "SWAP_CANCELLED" ? "❌" :
-                   notif.type === "SWAP_RATED" ? "⭐" :
-                   notif.type === "PICKUP_CONFIRMED" ? "🎉" :
-                   notif.type === "CREDITS_PURCHASED" ? "💰" :
-                   notif.type === "CREDITS_DONATED" ? "💚" : "🔔"}
-                </span>
-                <div className="flex-1">
-                  <p className="font-bold text-stone-800 text-sm">{notif.title}</p>
-                  <p className="text-sm text-stone-600 mt-0.5">{notif.body}</p>
-                  <p className="text-xs text-stone-400 mt-1">
-                    {formatDistanceToNow(new Date(notif.createdAt), { addSuffix: true })}
-                  </p>
+          <ul className="space-y-3">
+            {notifications.map((notif: any) => (
+              <li
+                key={notif.id}
+                onClick={() => handleNotificationClick(notif)}
+                className={`p-4 rounded-xl border shadow-sm cursor-pointer ${notif.read ? "bg-white" : "bg-orange-50 border-orange-200"}`}
+              >
+                <div className="flex items-start gap-3">
+                  <span className="text-2xl">
+                    {notif.type === "SWAP_REQUEST"
+                      ? "🍽️"
+                      : notif.type === "SWAP_CONFIRMED"
+                        ? "✅"
+                        : notif.type === "SWAP_CANCELLED"
+                          ? "❌"
+                          : notif.type === "SWAP_RATED"
+                            ? "⭐"
+                            : notif.type === "PICKUP_CONFIRMED"
+                              ? "📦"
+                              : notif.type === "CREDITS_EARNED"
+                                ? "💰"
+                                : notif.type === "CREDITS_SPENT"
+                                  ? "💳"
+                                  : notif.type === "CREDITS_REFUNDED"
+                                    ? "↩️"
+                                    : "🔔"}
+                  </span>
+                  <div className="flex-1">
+                    <p className="font-semibold text-[#333]">{notif.title}</p>
+                    <p className="text-sm text-gray-600">{notif.body}</p>
+                    <p className="text-xs text-gray-400 mt-1">{formatDistanceToNow(new Date(notif.createdAt), { addSuffix: true })}</p>
+                  </div>
+                  {!notif.read && <span className="w-2.5 h-2.5 bg-red-500 rounded-full mt-1.5" />}
                 </div>
-                {!notif.read && (
-                  <div className="w-2 h-2 rounded-full bg-green-500 mt-1.5 shrink-0" />
-                )}
-              </div>
-            </div>
-          ))
+              </li>
+            ))}
+          </ul>
         )}
-      </div>
+      </main>
     </div>
   );
 }

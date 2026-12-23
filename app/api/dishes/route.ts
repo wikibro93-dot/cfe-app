@@ -4,7 +4,7 @@ import { prisma } from "@/lib/db";
 import { getAuthUser, unauthorized, success, serverError, badRequest } from "@/lib/middleware";
 import { getBoundingBox } from "@/lib/geo";
 import { rateLimit } from "@/lib/ratelimit";
-import { toPublicDish } from "@/lib/public-feed"; import { effectivePriceCredits, validateDishInput } from "@/lib/dish-validation";
+import { toPublicDish } from "@/lib/public-feed"; import { validatePickupWindow, validatePriceCredits } from "@/lib/dish-validation";
 
 type DishWithCook = Prisma.DishGetPayload<{
   include: {
@@ -163,7 +163,7 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const {
       title, description, ingredients, category, image,
-      servings, quantity, unit, priceCredits: effectivePriceCredits(priceCredits, isFree) ?? 0, priceMoney,
+      servings, quantity, unit, priceCredits, priceMoney,
       currency, pickupFrom, pickupTo, latitude, longitude,
       address, city, country, isSwappable, isFree, tags,
     } = body;
@@ -182,17 +182,17 @@ export async function POST(req: NextRequest) {
     if (!pickupFrom || !pickupTo) return badRequest("Missing required fields");
     const from = new Date(pickupFrom);
     const to = new Date(pickupTo);
-    if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || to <= from) {
-      return badRequest("Invalid pickup window");
+    if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) {
+      return badRequest("Pickup times must be valid dates.");
     }
-    // Window and price are checked by validateDishInput above.
+    const windowError = validatePickupWindow(from, to); if (windowError) return badRequest(windowError);
     const lat = parseFloat(latitude);
     const lng = parseFloat(longitude);
     if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
       return badRequest("A valid pickup location is required");
     }
     const credits = priceCredits === undefined || priceCredits === "" ? 0 : parseFloat(priceCredits);
-    if (!Number.isFinite(credits) || credits < 0) return badRequest("Invalid credit price");
+    const priceProvided = priceCredits !== undefined && priceCredits !== null && priceCredits !== ""; const priceError = validatePriceCredits(priceProvided ? credits : undefined, isFree === true); if (priceError) return badRequest(priceError);
     const money = priceMoney === undefined || priceMoney === null || priceMoney === "" ? null : parseFloat(priceMoney);
     if (money !== null && (!Number.isFinite(money) || money < 0)) return badRequest("Invalid money price");
     if (image !== undefined && image !== null && image !== "" && !isCloudinaryUrl(image)) {
@@ -218,7 +218,7 @@ export async function POST(req: NextRequest) {
         servings: servingsNum,
         quantity: quantity || servings.toString(),
         unit: unit || "servings",
-        priceCredits: credits,
+        priceCredits: isFree === true ? 0 : credits,
         priceMoney: money,
         currency,
         pickupFrom: from,

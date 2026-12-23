@@ -135,7 +135,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
         await prisma.notification.create({
           data: {
-            userId: swap.cookId,
+            userId: user.id === swap.cookId ? swap.buyerId : swap.cookId,
             type: "PICKUP_CONFIRMED",
             title: "Pickup Confirmed! 🎉",
             body: `"${swap.dish.title}" has been picked up. Credits transferred!`,

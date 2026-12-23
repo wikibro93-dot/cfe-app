@@ -166,6 +166,34 @@ describe("POST /api/dishes", () => {
     expect(res.status).toBe(400);
   });
 
+  it.each([
+    ["missing coordinates", { latitude: undefined, longitude: undefined }],
+    ["invalid coordinates", { latitude: "not-a-number", longitude: -74 }],
+    ["out-of-range coordinates", { latitude: 200, longitude: -74 }],
+  ])("rejects %s with the location error", async (_label, patch) => {
+    const res = await createPost(
+      makeReq("/api/dishes", {
+        method: "POST",
+        body: { ...validDish, ...patch },
+        user: mockUser,
+      })
+    );
+    expect(res.status).toBe(400);
+    expect((await readBody(res)).message).toBe("A valid pickup location is required");
+  });
+
+  it("does not accept an address without coordinates", async () => {
+    const res = await createPost(
+      makeReq("/api/dishes", {
+        method: "POST",
+        body: { ...validDish, latitude: undefined, longitude: undefined, address: "123 Main St" },
+        user: mockUser,
+      })
+    );
+    expect(res.status).toBe(400);
+    expect((await readBody(res)).message).toBe("A valid pickup location is required");
+  });
+
   it("creates a dish and bumps the cook's dish count", async () => {
     const res = await createPost(
       makeReq("/api/dishes", { method: "POST", body: validDish, user: mockUser })
@@ -175,7 +203,11 @@ describe("POST /api/dishes", () => {
     expect(body.title).toBe("Mum's Biryani");
     expect(mockPrisma.dish.create).toHaveBeenCalledWith(
       expect.objectContaining({
-        data: expect.objectContaining({ title: "Mum's Biryani", cookId: "user-1" }),
+        data: expect.objectContaining({
+          title: "Mum's Biryani",
+          cookId: "user-1",
+          address: "123 Main St",
+        }),
       })
     );
     expect(mockPrisma.user.update).toHaveBeenCalledWith(

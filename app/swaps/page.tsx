@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/Button";
 import { format } from "date-fns";
 import toast from "react-hot-toast";
 import Link from "next/link";
+import { isRatingDue } from "@/lib/rating";
 
 
 const STATUS_COLORS: Record<string, string> = {
@@ -217,8 +218,8 @@ export default function SwapsPage() {
                       </Button>
                     )}
 
-                    {/* Rate */}
-                    {isBuyer && swap.status === "PICKED_UP" && !swap.rating && (
+                    {/* Rate — only once the buyer has had time to try the food (24h after pickup) */}
+                    {isBuyer && swap.status === "PICKED_UP" && !swap.rating && isRatingDue(swap.pickedUpAt) && (
                       <Link href={`/swaps/${swap.id}/rate`} className="flex-1">
                         <Button size="sm" variant="outline" fullWidth>⭐ Leave Rating</Button>
                       </Link>

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { unauthorized } from "@/lib/middleware";
+import { RATING_REMINDER_AFTER_MS } from "@/lib/rating";
 
 export const dynamic = "force-dynamic";
 
@@ -8,7 +9,6 @@ export const dynamic = "force-dynamic";
 // completed automatically 48 hours after pickup. Rating stays open
 // for 7 days after completion (see the rate handler).
 const AUTO_COMPLETE_AFTER_MS = 48 * 60 * 60 * 1000;
-const REMINDER_AFTER_MS = 24 * 60 * 60 * 1000;
 
 export async function GET(request: NextRequest) {
   const secret = process.env.CRON_SECRET;
@@ -16,7 +16,7 @@ export async function GET(request: NextRequest) {
   if (!secret || auth !== `Bearer ${secret}`) return unauthorized();
 
   const now = new Date();
-  const reminderCutoff = new Date(now.getTime() - REMINDER_AFTER_MS);
+  const reminderCutoff = new Date(now.getTime() - RATING_REMINDER_AFTER_MS);
 
   // 1. Backfill swaps picked up before pickedUpAt was tracked.
   //    Use their last update time when it is still inside the 48h

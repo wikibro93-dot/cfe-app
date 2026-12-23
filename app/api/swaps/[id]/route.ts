@@ -39,18 +39,15 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   try {
     const rl = await rateLimit(req, "api-write");
     if (!rl.success) return rl.response!;
-
     const user = await getAuthUser(req);
     if (!user) return unauthorized();
 
     const { id } = await params;
     const { action, cancelReason, score, comment } = await req.json();
-
     const swap = await prisma.swap.findUnique({
       where: { id },
       include: { dish: true, buyer: true, cook: true, rating: true },
     });
-
     if (!swap) return notFound("Swap not found");
 
     switch (action) {
@@ -81,9 +78,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         // Either party can confirm pickup
         if (swap.buyerId !== user.id && swap.cookId !== user.id) return forbidden();
         if (swap.status !== "CONFIRMED") return badRequest("Swap must be confirmed first");
-              const pickedUpAt = new Date();
-              const autoCompleteAt = new Date(pickedUpAt.getTime() + 48 * 60 * 60 * 1000);
 
+        const pickedUpAt = new Date();
+        const autoCompleteAt = new Date(pickedUpAt.getTime() + 48 * 60 * 60 * 1000);
         const pickupClaimed = await prisma.$transaction(async (tx: any) => {
           // Update swap
           const claimed = await tx.swap.updateMany({
@@ -111,7 +108,6 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
               where: { id: swap.cookId },
               data: { credits: { increment: swap.creditAmount } },
             });
-
             await tx.creditTransaction.create({
               data: {
                 userId: swap.cookId,
@@ -133,9 +129,12 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         });
         if (!pickupClaimed) return badRequest("Swap must be confirmed first");
 
+        // Notify the other party (either party can confirm pickup).
+        const otherPartyId = swap.cookId === user.id ? swap.buyerId : swap.cookId;
+
         await prisma.notification.create({
           data: {
-            userId: swap.cookId,
+            userId: otherPartyId,
             type: "PICKUP_CONFIRMED",
             title: "Pickup Confirmed! 🎉",
             body: `"${swap.dish.title}" has been picked up. Credits transferred!`,
@@ -176,7 +175,6 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
               where: { id: swap.buyerId },
               data: { credits: { increment: swap.creditAmount } },
             });
-
             await tx.creditTransaction.create({
               data: {
                 userId: swap.buyerId,
@@ -216,8 +214,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         if (!score || score < 1 || score > 5) return badRequest("Score must be 1-5");
         if (typeof comment === "string" && comment.length > 1000) return badRequest("Comment must be at most 1000 characters");
         if (swap.rating) return badRequest("Already rated");
-              if (swap.status === "COMPLETED" && Date.now() - new Date(swap.updatedAt).getTime() > 7 * 24 * 60 * 60 * 1000)
-                        return badRequest("Rating window expired");
+        if (swap.status === "COMPLETED" && Date.now() - new Date(swap.updatedAt).getTime() > 7 * 24 * 60 * 60 * 1000) {
+          return badRequest("Rating window expired");
+        }
 
         await prisma.$transaction(async (tx: any) => {
           await tx.rating.create({

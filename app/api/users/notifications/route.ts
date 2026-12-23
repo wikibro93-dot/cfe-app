@@ -13,7 +13,9 @@ export async function GET(req: NextRequest) {
       take: 50,
     });
 
-    const unreadCount = notifications.filter((n: any) => !n.read).length;
+    const unreadCount = await prisma.notification.count({
+      where: { userId: user.id, read: false },
+    });
 
     return success({ notifications, unreadCount });
   } catch (error) {
@@ -44,13 +46,11 @@ export async function PATCH(req: NextRequest) {
 
     const { searchParams } = new URL(req.url);
     const notificationId = searchParams.get("id");
-
     if (!notificationId) return badRequest("Notification ID is required");
 
     const notification = await prisma.notification.findUnique({
       where: { id: notificationId },
     });
-
     if (!notification) return notFound("Notification not found");
     if (notification.userId !== user.id) return forbidden();
 

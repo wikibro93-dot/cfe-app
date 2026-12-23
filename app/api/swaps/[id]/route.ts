@@ -136,12 +136,20 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         // Notify the other party (either party can confirm pickup).
         const otherPartyId = swap.cookId === user.id ? swap.buyerId : swap.cookId;
 
+        // P3(a): only mention credits when the swap actually moved any.
+        // DIRECT (and MONEY) swaps move 0 credits, so the old
+        // "Credits transferred!" copy was wrong for them.
+        const pickupBody =
+          swap.creditAmount > 0
+            ? `"${swap.dish.title}" has been picked up. ${swap.creditAmount} credits transferred to the cook!`
+            : `"${swap.dish.title}" has been picked up. Enjoy your meal!`;
+
         await prisma.notification.create({
           data: {
             userId: otherPartyId,
             type: "PICKUP_CONFIRMED",
             title: "Pickup Confirmed! 🎉",
-            body: `"${swap.dish.title}" has been picked up. Credits transferred!`,
+            body: pickupBody,
             swapId: swap.id,
           },
         });

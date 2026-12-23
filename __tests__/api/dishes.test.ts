@@ -194,7 +194,7 @@ describe("POST /api/dishes", () => {
     expect((await readBody(res)).message).toBe("A valid pickup location is required");
   });
 
-  it("creates a dish and bumps the cook's dish count", async () => {
+  it("stores price 0 for a free dish even when a stale price was supplied", async () => { const res = await createPost(makeReq("/api/dishes", { method: "POST", body: { ...validDish, isFree: true, priceCredits: 10 }, user: mockUser })); expect(res.status).toBe(201); expect(mockPrisma.dish.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ priceCredits: 0 }) })); }); it("creates a dish and bumps the cook's dish count", async () => {
     const res = await createPost(
       makeReq("/api/dishes", { method: "POST", body: validDish, user: mockUser })
     );

@@ -61,6 +61,7 @@ export default function NotificationsPage() {
       case "SWAP_CANCELLED":
       case "SWAP_RATED":
       case "PICKUP_CONFIRMED":
+      case "CHAT_MESSAGE":
         if (notif.swapId) {
           router.push(`/swaps/${notif.swapId}`);
         }
@@ -112,6 +113,7 @@ export default function NotificationsPage() {
                    notif.type === "SWAP_CANCELLED" ? "❌" :
                    notif.type === "SWAP_RATED" ? "⭐" :
                    notif.type === "PICKUP_CONFIRMED" ? "🎉" :
+                   notif.type === "CHAT_MESSAGE" ? "💬" :
                    notif.type === "CREDITS_PURCHASED" ? "💰" :
                    notif.type === "CREDITS_DONATED" ? "💚" : "🔔"}
                 </span>

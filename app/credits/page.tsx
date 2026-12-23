@@ -153,7 +153,7 @@ export default function CreditsPage() {
                     </div>
                     <span className={`font-bold ${config.color}`}>
                       {config.sign}
-                      {tx.amount}
+                      {Math.abs(tx.amount)}
                     </span>
                   </div>
                 );

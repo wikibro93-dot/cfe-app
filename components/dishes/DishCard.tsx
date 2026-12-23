@@ -5,7 +5,7 @@ import { MapPin, Clock, Star, Zap, Heart } from "lucide-react";
 import { formatPickupDayLabel, formatPickupRange } from "@/lib/pickup-time";
 import { useAppStore } from "@/store/appStore";
 import { t } from "@/lib/i18n";
-import { haversineDistance } from "@/lib/geo";
+import { distanceFromViewer, formatDistance, resolveViewerLocation } from "@/lib/geo";
 import Link from "next/link";
 import Image from "next/image";
 
@@ -66,12 +66,13 @@ function formatPickupTime(from: string, to: string): string {
 }
 
 export function DishCard({ dish }: DishCardProps) {
-  const { language, userLocation } = useAppStore();
+  const { language, user, userLocation } = useAppStore();
   const [imageError, setImageError] = useState(false);
 
-  const distance = userLocation
-    ? haversineDistance(userLocation.lat, userLocation.lng, dish.latitude, dish.longitude)
-    : null;
+  // P4: distance from the viewer's granted location, falling back to their
+  // saved area; hidden entirely when neither is available (never an error).
+  const viewerLocation = resolveViewerLocation(userLocation, user);
+  const distance = distanceFromViewer(viewerLocation, dish.latitude, dish.longitude);
 
   const isHot = dish._count && dish._count.swaps >= 2;
 
@@ -151,7 +152,7 @@ export function DishCard({ dish }: DishCardProps) {
             {distance !== null && (
               <div className="flex items-center gap-1 shrink-0">
                 <MapPin size={11} />
-                <span>{distance < 1 ? `${Math.round(distance * 1000)}m` : `${distance.toFixed(1)}km`}</span>
+                <span>{formatDistance(distance)}</span>
               </div>
             )}
           </div>

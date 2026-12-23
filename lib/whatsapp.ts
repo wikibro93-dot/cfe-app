@@ -58,3 +58,17 @@ export function shouldShowWhatsAppButton(args: {
     (args.status === "CONFIRMED" || args.status === "PICKED_UP")
   );
 }
+
+/**
+ * Format a stored phone number for display on the profile page.
+ * A normalised Pakistani number (92300...) is shown as +92 300 1234567;
+ * anything else is shown as stored.
+ */
+export function formatPhone(phone: string): string {
+  const digits = normalizeWhatsAppNumber(phone);
+  if (!digits) return phone;
+  if (digits.startsWith("92") && digits.length === 12) {
+    return `+92 ${digits.slice(2, 5)} ${digits.slice(5)}`;
+  }
+  return `+${digits}`;
+}

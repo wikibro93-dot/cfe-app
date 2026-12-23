@@ -9,6 +9,9 @@ interface User {
   // Phone is null for social sign-in accounts (Google/Facebook).
   phone: string | null;
   email?: string | null;
+  // True only when the email was verified by the sign-in provider.
+  // An address added in the profile stays unverified.
+  emailVerified?: boolean;
   role: string;
   credits: number;
   avatar?: string;
@@ -34,15 +37,11 @@ interface AppState {
   currency: CurrencyCode;
   userLocation: { lat: number; lng: number } | null;
   radius: number; // km
-  notificationCount: number;
-
   setUser: (user: User | null) => void;
-  setLanguage: (lang: Language) => void;
+  setLanguage: (language: Language) => void;
   setCurrency: (currency: CurrencyCode) => void;
-  setUserLocation: (loc: { lat: number; lng: number } | null) => void;
+  setUserLocation: (location: { lat: number; lng: number } | null) => void;
   setRadius: (radius: number) => void;
-  setNotificationCount: (count: number) => void;
-  updateCredits: (credits: number) => void;
   logout: () => void;
 }
 
@@ -53,33 +52,22 @@ export const useAppStore = create<AppState>()(
       language: "en",
       currency: "USD",
       userLocation: null,
-      radius: 5,
-      notificationCount: 0,
-
+      radius: 15, // km
       setUser: (user) => set({ user }),
       setLanguage: (language) => set({ language }),
       setCurrency: (currency) => set({ currency }),
       setUserLocation: (userLocation) => set({ userLocation }),
       setRadius: (radius) => set({ radius }),
-      setNotificationCount: (notificationCount) => set({ notificationCount }),
-      updateCredits: (credits) =>
-        set((state) => ({
-          user: state.user ? { ...state.user, credits } : null,
-        })),
-      logout: () => {
-        // Clear the httpOnly cookie server-side; local state clears at once.
-        fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
-        set({ user: null, notificationCount: 0 });
-      },
+      logout: () => set({ user: null }),
     }),
     {
-      name: "cfe-storage",
+      name: "cfe-app-storage",
       partialize: (state) => ({
         user: state.user,
         language: state.language,
         currency: state.currency,
-        radius: state.radius,
         userLocation: state.userLocation,
+        radius: state.radius,
       }),
     }
   )

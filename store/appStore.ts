@@ -38,6 +38,7 @@ interface AppState {
   userLocation: { lat: number; lng: number } | null;
   radius: number; // km
   notificationCount: number;
+  
   setUser: (user: User | null) => void;
   setLanguage: (lang: Language) => void;
   setCurrency: (currency: CurrencyCode) => void;
@@ -57,6 +58,7 @@ export const useAppStore = create<AppState>()(
       userLocation: null,
       radius: 5,
       notificationCount: 0,
+      
       setUser: (user) => set({ user }),
       setLanguage: (language) => set({ language }),
       setCurrency: (currency) => set({ currency }),

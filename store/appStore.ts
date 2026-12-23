@@ -37,11 +37,14 @@ interface AppState {
   currency: CurrencyCode;
   userLocation: { lat: number; lng: number } | null;
   radius: number; // km
+  notificationCount: number;
   setUser: (user: User | null) => void;
-  setLanguage: (language: Language) => void;
+  setLanguage: (lang: Language) => void;
   setCurrency: (currency: CurrencyCode) => void;
-  setUserLocation: (location: { lat: number; lng: number } | null) => void;
+  setUserLocation: (loc: { lat: number; lng: number } | null) => void;
   setRadius: (radius: number) => void;
+  setNotificationCount: (count: number) => void;
+  updateCredits: (credits: number) => void;
   logout: () => void;
 }
 
@@ -52,22 +55,32 @@ export const useAppStore = create<AppState>()(
       language: "en",
       currency: "USD",
       userLocation: null,
-      radius: 15, // km
+      radius: 5,
+      notificationCount: 0,
       setUser: (user) => set({ user }),
       setLanguage: (language) => set({ language }),
       setCurrency: (currency) => set({ currency }),
       setUserLocation: (userLocation) => set({ userLocation }),
       setRadius: (radius) => set({ radius }),
-      logout: () => set({ user: null }),
+      setNotificationCount: (notificationCount) => set({ notificationCount }),
+      updateCredits: (credits) =>
+        set((state) => ({
+          user: state.user ? { ...state.user, credits } : null,
+        })),
+      logout: () => {
+        // Clear the httpOnly cookie server-side; local state clears at once.
+        fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
+        set({ user: null, notificationCount: 0 });
+      },
     }),
     {
-      name: "cfe-app-storage",
+      name: "cfe-storage",
       partialize: (state) => ({
         user: state.user,
         language: state.language,
         currency: state.currency,
-        userLocation: state.userLocation,
         radius: state.radius,
+        userLocation: state.userLocation,
       }),
     }
   )

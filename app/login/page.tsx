@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAppStore } from "@/store/appStore";
 import toast from "react-hot-toast";
-import { getFirebaseAuth, isFirebaseConfigured } from "@/lib/firebase-client";
+import { getFirebaseAuth, isFirebaseConfigured } from "@/lib/firebase-client"; import { getPopupSignInErrorMessage } from "@/lib/auth-errors";
 import {
   FacebookAuthProvider,
   GoogleAuthProvider,
@@ -101,7 +101,7 @@ export default function LoginPage() {
     getRedirectResult(auth)
       .then((result) => {
         if (result?.user) void finishSignIn(result.user);
-        else if (auth.currentUser) void finishSignIn(auth.currentUser);
+        // No currentUser fallback: only a real redirect result may complete a sign-in, so a signed-out user stays signed out.
       })
       .catch((err) => {
         console.error("Sign-in redirect error:", err);
@@ -127,7 +127,7 @@ export default function LoginPage() {
       await finishSignIn(result.user);
     } catch (err: any) {
       console.error("Sign-in start error:", err);
-      toast.error(err.message || "Could not start sign-in");
+      toast.error(getPopupSignInErrorMessage(err));
       setLoading(null);
     }
   };

@@ -47,7 +47,7 @@ export async function PUT(req: NextRequest) {
     const user = await getAuthUser(req);
     if (!user) return unauthorized();
 
-    const { name, bio, avatar, latitude, longitude, city, country, language, currency } =
+    const { name, bio, avatar, latitude, longitude, city, country, language, currency, phone } =
       await req.json();
 
     if (name !== undefined && (typeof name !== "string" || name.trim().length < 1 || name.length > 100)) {
@@ -77,6 +77,9 @@ export async function PUT(req: NextRequest) {
     if (currency !== undefined && currency !== null && !/^[A-Z]{3}$/.test(currency)) {
       return badRequest("Invalid currency");
     }
+    if (phone !== undefined && phone !== null && phone !== "" && (typeof phone !== "string" || !/^\+?[0-9\s\-()]+$/.test(phone))) {
+      return badRequest("Invalid phone number");
+    }
 
     const updated = await prisma.user.update({
       where: { id: user.id },
@@ -90,6 +93,7 @@ export async function PUT(req: NextRequest) {
         ...(country && { country }),
         ...(language && { language }),
         ...(currency && { currency }),
+        ...(phone !== undefined && { phone: phone ? phone.trim() : null }),
       },
     });
 

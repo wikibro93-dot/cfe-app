@@ -22,6 +22,7 @@ export default function NotificationsPage() {
       return res.json();
     },
     enabled: !!user,
+    refetchInterval: 15000,
   });
 
   // Update notification count in store when data is fetched

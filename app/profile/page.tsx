@@ -15,6 +15,7 @@ import { CURRENCIES, type CurrencyCode } from "@/lib/currency";
 import Link from "next/link";
 import { signOut } from "firebase/auth";
 import { getFirebaseAuth } from "@/lib/firebase-client";
+import { isValidWhatsAppNumber, normalizeWhatsAppNumber } from "@/lib/whatsapp";
 
 const BADGE_EMOJI: Record<string, string> = {
   top_donor: "💚 Top Donor",
@@ -27,7 +28,7 @@ export default function ProfilePage() {
   const { user, setUser, logout, setLanguage, setCurrency, language, currency, updateCredits } = useAppStore();
   const router = useRouter();
   const [editing, setEditing] = useState(false);
-  const [form, setForm] = useState({ name: user?.name || "", bio: user?.bio || "" });
+  const [form, setForm] = useState({ name: user?.name || "", bio: user?.bio || "", phone: user?.phone || "" });
   const [saving, setSaving] = useState(false);
 
   // Fetch current user data to get updated credits
@@ -50,6 +51,14 @@ export default function ProfilePage() {
     }
   }, [currentUser, updateCredits]);
 
+  // Keep the edit form in sync with the signed-in user (the form is
+  // initialised once, before the user has loaded).
+  useEffect(() => {
+    if (user && !editing) {
+      setForm({ name: user.name || "", bio: user.bio || "", phone: user.phone || "" });
+    }
+  }, [user, editing]);
+
   const { data: myDishes } = useQuery({
     queryKey: ["myDishes"],
     queryFn: async () => {
@@ -60,17 +69,23 @@ export default function ProfilePage() {
   });
 
   const handleSave = async () => {
+    const phone = form.phone.trim();
+    if (phone && !isValidWhatsAppNumber(phone)) {
+      toast.error("Enter a valid WhatsApp number (digits, optional leading +)");
+      return;
+    }
+    const normalizedPhone = phone ? normalizeWhatsAppNumber(phone) ?? "" : "";
     setSaving(true);
     try {
       const res = await fetch("/api/auth/me", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         credentials: "same-origin",
-        body: JSON.stringify({ ...form, language, currency }),
+        body: JSON.stringify({ ...form, phone: normalizedPhone, language, currency }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message);
-      setUser({ ...user!, ...form, language, currency });
+      setUser({ ...user!, ...form, phone: normalizedPhone, language, currency });
       toast.success("Profile updated!");
       setEditing(false);
     } catch (err: any) {
@@ -96,11 +111,10 @@ export default function ProfilePage() {
   return (
     <div>
       <Header title="Profile" />
-
       <div className="px-4 pt-4 space-y-5">
         {/* Avatar + name */}
         <div className="bg-white rounded-3xl p-6 border border-stone-100 text-center">
-          <div className="w-20 h-20 rounded-full bg-linear-to-br from-green-400 to-emerald-600 flex items-center justify-center text-white font-bold text-3xl mx-auto mb-3">
+          <div className="w-20 h-20 rounded-full bg-linear-to-br from-green-400 to-emerald-600 flex items-center justify-center text-white text-3xl font-bold mx-auto">
             {user.name[0].toUpperCase()}
           </div>
           <h2 className="font-playfair font-bold text-2xl text-stone-900">{user.name}</h2>
@@ -110,7 +124,6 @@ export default function ProfilePage() {
             </span>
           )}
           {user.bio && <p className="text-sm text-stone-500 mt-2">{user.bio}</p>}
-
           {/* Stats */}
           <div className="grid grid-cols-3 gap-4 mt-4 pt-4 border-t border-stone-50">
             {[
@@ -124,7 +137,6 @@ export default function ProfilePage() {
               </div>
             ))}
           </div>
-
           {/* Badges */}
           {user.badges?.length > 0 && (
             <div className="flex flex-wrap justify-center gap-2 mt-3">
@@ -157,6 +169,14 @@ export default function ProfilePage() {
               rows={3}
               placeholder="Tell the community about yourself..."
             />
+            <Input
+              label="WhatsApp number"
+              value={form.phone}
+              onChange={(e) => setForm((f) => ({ ...f, phone: e.target.value }))}
+            />
+            <p className="text-xs text-stone-500">
+              Only shared with confirmed swap partners for pickup coordination.
+            </p>
             <div className="flex gap-2">
               <Button variant="secondary" onClick={() => setEditing(false)} fullWidth>Cancel</Button>
               <Button onClick={handleSave} loading={saving} fullWidth>Save</Button>
@@ -175,7 +195,7 @@ export default function ProfilePage() {
                     {dish.image ? (
                       <img src={dish.image} alt={dish.title} className="w-12 h-12 rounded-xl object-cover shrink-0" />
                     ) : (
-                      <div className="w-12 h-12 rounded-xl bg-green-50 flex items-center justify-center text-xl shrink-0">🍽️</div>
+                      <div className="w-12 h-12 rounded-xl bg-green-50 flex items-center justify-center text-xl shrink-0"></div>
                     )}
                     <div className="flex-1 min-w-0">
                       <p className="text-sm font-bold text-stone-800 truncate">{dish.title}</p>
@@ -206,7 +226,6 @@ export default function ProfilePage() {
               <option value="es">🇪🇸 Español</option>
             </select>
           </div>
-
           <div className="p-4">
             <div className="flex items-center gap-2 mb-2">
               <DollarSign size={16} className="text-green-600" />
@@ -224,7 +243,6 @@ export default function ProfilePage() {
               ))}
             </select>
           </div>
-
           <div className="p-4">
             <div className="flex items-center gap-2 mb-3">
               <Globe size={16} className="text-green-600" />
@@ -248,7 +266,6 @@ export default function ProfilePage() {
         <Button variant="danger" fullWidth onClick={handleLogout}>
           <LogOut size={16} /> Sign Out
         </Button>
-
         <p className="text-center text-xs text-stone-300 pb-4">
           CFE v1.0 · Built with ❤️ for communities everywhere
         </p>

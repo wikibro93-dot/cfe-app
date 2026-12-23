@@ -81,9 +81,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         // Either party can confirm pickup
         if (swap.buyerId !== user.id && swap.cookId !== user.id) return forbidden();
         if (swap.status !== "CONFIRMED") return badRequest("Swap must be confirmed first");
+
               const pickedUpAt = new Date();
               const autoCompleteAt = new Date(pickedUpAt.getTime() + 48 * 60 * 60 * 1000);
-
         const pickupClaimed = await prisma.$transaction(async (tx: any) => {
           // Update swap
           const claimed = await tx.swap.updateMany({
@@ -133,9 +133,12 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         });
         if (!pickupClaimed) return badRequest("Swap must be confirmed first");
 
+        // Notify the other party (either party can confirm pickup).
+        const otherPartyId = swap.cookId === user.id ? swap.buyerId : swap.cookId;
+
         await prisma.notification.create({
           data: {
-            userId: swap.cookId,
+            userId: otherPartyId,
             type: "PICKUP_CONFIRMED",
             title: "Pickup Confirmed! 🎉",
             body: `"${swap.dish.title}" has been picked up. Credits transferred!`,

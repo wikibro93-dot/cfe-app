@@ -8,6 +8,7 @@ import { Header } from "@/components/layout/Header";
 import { Button } from "@/components/ui/Button";
 import { ShareWhatsAppLocation } from "@/components/ShareWhatsAppLocation";
 import { ChatBubble } from "@/components/chat/ChatPanel";
+import { buildWhatsAppUrl, shouldShowWhatsAppButton } from "@/lib/whatsapp";
 import {
   MapPin,
   Calendar,
@@ -124,6 +125,14 @@ export default function SwapDetailsPage() {
   };
 
   const statusBadge = getStatusBadge();
+  const isParticipant = isBuyer || isCook;
+  const otherParty = isBuyer ? swap.cook : swap.buyer;
+  const otherPartyLabel = isBuyer ? "Cook" : "Buyer";
+  // WhatsApp pickup chat with the other party — only once the swap is
+  // CONFIRMED (or later), and only for the two participants.
+  const whatsappUrl = shouldShowWhatsAppButton({ status: swap.status, isParticipant })
+    ? buildWhatsAppUrl(otherParty?.phone, swap.dish.title)
+    : null;
 
   return (
     <div>
@@ -303,6 +312,27 @@ export default function SwapDetailsPage() {
             </Button>
           )}
         </div>
+
+        {/* WhatsApp pickup coordination — participants only, once confirmed */}
+        {shouldShowWhatsAppButton({ status: swap.status, isParticipant }) && (
+          <div className="bg-white rounded-2xl border border-stone-100 p-4">
+            {whatsappUrl ? (
+              <a
+                href={whatsappUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-2 rounded-full bg-[#25D366] px-4 py-2 text-sm font-bold text-white hover:bg-[#1eb856]"
+              >
+                <MessageSquare size={16} />
+                Chat on WhatsApp
+              </a>
+            ) : (
+              <p className="text-sm text-stone-500">
+                {otherPartyLabel} hasn&apos;t added a WhatsApp number yet
+              </p>
+            )}
+          </div>
+        )}
 
         {/* Chat */}
         <div className="bg-white rounded-2xl border border-stone-100 overflow-hidden">

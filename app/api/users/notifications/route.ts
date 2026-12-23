@@ -13,7 +13,9 @@ export async function GET(req: NextRequest) {
       take: 50,
     });
 
-    const unreadCount = notifications.filter((n: any) => !n.read).length;
+    const unreadCount = await prisma.notification.count({
+      where: { userId: user.id, read: false },
+    });
 
     return success({ notifications, unreadCount });
   } catch (error) {

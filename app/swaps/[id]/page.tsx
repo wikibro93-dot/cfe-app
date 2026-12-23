@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter, useParams } from "next/navigation";
+import Link from "next/link";
 import { useAppStore } from "@/store/appStore";
 import { Header } from "@/components/layout/Header";
 import { Button } from "@/components/ui/Button";
@@ -22,6 +23,7 @@ import {
 } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import { formatPickupDayLabel, formatPickupTime } from "@/lib/pickup-time";
+import { isRatingDue } from "@/lib/rating";
 import toast from "react-hot-toast";
 
 export default function SwapDetailsPage() {
@@ -104,7 +106,10 @@ export default function SwapDetailsPage() {
   const canConfirm = isCook && swap.status === "PENDING";
   const canPickup = (isBuyer || isCook) && swap.status === "CONFIRMED";
   const canCancel = (isBuyer || isCook) && ["PENDING", "CONFIRMED"].includes(swap.status);
-  const canRate = isBuyer && swap.status === "PICKED_UP" && !swap.rating;
+  // Rating opens only once the buyer has had time to try the food:
+  // 24 hours after pickup, when the rating reminder is sent.
+  const ratingDue = isRatingDue(swap.pickedUpAt);
+  const canRate = isBuyer && swap.status === "PICKED_UP" && !swap.rating && ratingDue;
 
   const getStatusBadge = () => {
     switch (swap.status) {
@@ -296,21 +301,18 @@ export default function SwapDetailsPage() {
               Cancel Swap
             </Button>
           )}
+          {isBuyer && swap.status === "PICKED_UP" && !swap.rating && !ratingDue && (
+            <p className="rounded-2xl border border-stone-100 bg-white p-4 text-sm text-stone-600">
+              {"🍽️ Picked up! Rate it after you've tried it — we'll remind you tomorrow."}
+            </p>
+          )}
           {canRate && (
-            <Button
-              fullWidth
-              onClick={() => {
-                const score = prompt("Rate this swap (1-5):");
-                if (score && !isNaN(parseInt(score)) && parseInt(score) >= 1 && parseInt(score) <= 5) {
-                  const comment = prompt("Add a comment (optional):");
-                  handleAction("rate", { score: parseInt(score), comment });
-                }
-              }}
-              loading={loadingAction === "rate"}
-            >
-              <Star size={18} className="mr-2" />
-              Rate Swap
-            </Button>
+            <Link href={`/swaps/${swap.id}/rate`}>
+              <Button fullWidth>
+                <Star size={18} className="mr-2" />
+                Rate Swap
+              </Button>
+            </Link>
           )}
         </div>
 

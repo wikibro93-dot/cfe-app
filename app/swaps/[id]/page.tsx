@@ -20,7 +20,8 @@ import {
   X,
   Loader2,
 } from "lucide-react";
-import { formatDistanceToNow, format } from "date-fns";
+import { formatDistanceToNow } from "date-fns";
+import { formatPickupDayLabel, formatPickupTime } from "@/lib/pickup-time";
 import toast from "react-hot-toast";
 
 export default function SwapDetailsPage() {
@@ -165,7 +166,7 @@ export default function SwapDetailsPage() {
                 </div>
                 <div className="flex items-center gap-1 text-xs text-stone-500">
                   <Calendar size={14} />
-                  <span>{format(new Date(swap.dish.pickupFrom), "MMM d, h:mm a")}</span>
+                  <span>{formatPickupDayLabel(swap.dish.pickupFrom) + ", " + formatPickupTime(swap.dish.pickupFrom)}</span>
                 </div>
               </div>
             </div>

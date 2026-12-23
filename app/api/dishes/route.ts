@@ -5,6 +5,7 @@ import { getAuthUser, unauthorized, success, serverError, badRequest } from "@/l
 import { getBoundingBox } from "@/lib/geo";
 import { rateLimit } from "@/lib/ratelimit";
 import { toPublicDish } from "@/lib/public-feed"; import { validatePickupWindow, validatePriceCredits } from "@/lib/dish-validation";
+import { parsePickupInstant } from "@/lib/pickup-time";
 
 type DishWithCook = Prisma.DishGetPayload<{
   include: {
@@ -180,8 +181,8 @@ export async function POST(req: NextRequest) {
       return badRequest("Servings must be 1–100");
     }
     if (!pickupFrom || !pickupTo) return badRequest("Missing required fields");
-    const from = new Date(pickupFrom);
-    const to = new Date(pickupTo);
+    const from = parsePickupInstant(pickupFrom);
+    const to = parsePickupInstant(pickupTo);
     if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) {
       return badRequest("Pickup times must be valid dates.");
     }

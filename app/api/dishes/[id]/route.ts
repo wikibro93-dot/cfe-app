@@ -3,6 +3,7 @@ import { prisma } from "@/lib/db";
 import { getAuthUser, unauthorized, notFound, success, serverError, badRequest, forbidden } from "@/lib/middleware";
 import { rateLimit } from "@/lib/ratelimit";
 import { canRevealExactAddress, toPublicDish } from "@/lib/public-feed"; import { effectivePriceCredits, validateDishInput } from "@/lib/dish-validation";
+import { parsePickupInstant } from "@/lib/pickup-time";
 
 const CATEGORIES = [
   "MAIN_COURSE", "APPETIZER", "DESSERT", "BREAKFAST", "SNACK",
@@ -114,8 +115,9 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
         ...(body.category && { category: body.category }),
         ...(body.servings !== undefined && { servings: parseInt(body.servings) }),
         ...(body.status && { status: body.status }),
-        ...(body.pickupFrom && { pickupFrom: new Date(body.pickupFrom) }),
-        ...(body.pickupTo && { pickupTo: new Date(body.pickupTo) }),
+        ...(body.pickupFrom && { pickupFrom: parsePickupInstant(body.pickupFrom) }),
+        ...(body.pickupTo && { pickupTo: parsePickupInstant(body.pickupTo) }),
+        ...(body.address !== undefined && { address: body.address }),
         ...((body.priceCredits !== undefined || body.isFree !== undefined) && { priceCredits: effectivePriceCredits(body.priceCredits !== undefined ? parseFloat(body.priceCredits) : dish.priceCredits, mergedIsFree) }),
         ...(body.image !== undefined && { image: body.image }),
         ...(body.isSwappable !== undefined && { isSwappable: body.isSwappable }),

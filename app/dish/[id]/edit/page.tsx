@@ -9,6 +9,7 @@ import { Input, Textarea } from "@/components/ui/Input";
 import toast from "react-hot-toast";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { uploadImage } from "@/lib/upload"; import { validateDishInput } from "@/lib/dish-validation";
+import { toPickupLocalInput } from "@/lib/pickup-time";
 
 const CATEGORIES = [
   { value: "MAIN_COURSE", label: "Main Course", emoji: "🍛" },
@@ -33,6 +34,7 @@ export default function EditDishPage() {
   const [form, setForm] = useState({
     title: "",
     description: "",
+    address: "",
     category: "MAIN_COURSE",
     servings: "2",
     priceCredits: "5",
@@ -74,11 +76,12 @@ export default function EditDishPage() {
       setForm({
         title: dish.title || "",
         description: dish.description || "",
+        address: dish.address || "",
         category: dish.category || "MAIN_COURSE",
         servings: dish.servings?.toString() || "2",
         priceCredits: dish.priceCredits?.toString() || "5",
-        pickupFrom: dish.pickupFrom ? new Date(dish.pickupFrom).toISOString().slice(0, 16) : "",
-        pickupTo: dish.pickupTo ? new Date(dish.pickupTo).toISOString().slice(0, 16) : "",
+        pickupFrom: dish.pickupFrom ? toPickupLocalInput(dish.pickupFrom) : "",
+        pickupTo: dish.pickupTo ? toPickupLocalInput(dish.pickupTo) : "",
         isSwappable: dish.isSwappable ?? true,
         isFree: dish.isFree ?? false,
         ingredients: dish.ingredients || [],
@@ -119,7 +122,6 @@ export default function EditDishPage() {
       },
       () => {
         setGettingLocation(false);
-        toast.error("Could not get location");
       }
     );
   };
@@ -376,6 +378,15 @@ export default function EditDishPage() {
         </div>
 
         {/* Location */}
+        <div className="bg-white rounded-2xl border border-stone-100 p-4">
+          <Input
+            label="Pickup address"
+            placeholder="Street, area, city"
+            value={form.address}
+            onChange={(e) => setForm((f) => ({ ...f, address: e.target.value }))}
+          />
+        </div>
+
         <div className="bg-white rounded-2xl border border-stone-100 p-4">
           <div className="flex items-center justify-between">
             <div>

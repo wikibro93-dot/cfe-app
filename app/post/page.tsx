@@ -97,7 +97,6 @@ export default function PostPage() {
       },
       () => {
         setGettingLocation(false);
-        toast.error("Could not get location");
       }
     );
   };
@@ -353,6 +352,7 @@ export default function PostPage() {
                 value={location}
                 onChange={handleMapLocationChange}
                 height="224px"
+                address={form.address}
               />
             </div>
           </div>

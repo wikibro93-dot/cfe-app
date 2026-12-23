@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft, Clock, MapPin, Users, Star, Zap, MessageSquare } from "lucide-react";
@@ -8,7 +8,7 @@ import { useAppStore } from "@/store/appStore";
 import { Button } from "@/components/ui/Button";
 import { ShareWhatsAppLocation } from "@/components/ShareWhatsAppLocation";
 import { Input } from "@/components/ui/Input";
-import { format } from "date-fns";
+import { formatPickupDayLabel, formatPickupRange } from "@/lib/pickup-time";
 import toast from "react-hot-toast";
 import Link from "next/link";
 import dynamic from "next/dynamic";
@@ -26,7 +26,21 @@ const CATEGORY_EMOJI: Record<string, string> = {
 export default function DishDetailPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
-  const { user } = useAppStore();
+  const { user, setUser } = useAppStore();
+
+  // B6: the dish route has no AuthGuard, so load the session user into the
+  // store when it is empty — BottomNav only renders for a signed-in user.
+  useEffect(() => {
+    if (user) return;
+    let cancelled = false;
+    fetch("/api/auth/me", { credentials: "same-origin" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data) setUser(data as any);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [user, setUser]);
 
   const [swapType, setSwapType] = useState<"CREDITS" | "DIRECT" | "FREE">("CREDITS");
   const [message, setMessage] = useState("");
@@ -101,7 +115,8 @@ export default function DishDetailPage() {
         )}
         <div className="absolute inset-0 bg-gradient-to-t from-black/40 to-transparent" />
         <button
-          onClick={() => router.back()}
+          onClick={() => router.push("/feed")}
+          aria-label="Back to Feed"
           className="absolute top-4 left-4 w-10 h-10 rounded-full bg-white/90 flex items-center justify-center shadow-md"
         >
           <ArrowLeft size={18} className="text-stone-700" />
@@ -116,6 +131,10 @@ export default function DishDetailPage() {
       </div>
 
       <div className="max-w-lg mx-auto px-4 pt-5 space-y-5">
+        <Link href="/feed" className="inline-flex items-center gap-1 text-sm font-semibold text-stone-600 hover:text-emerald-700">
+          <ArrowLeft size={16} />
+          Back to Feed
+        </Link>
         {/* Title + price */}
         <div className="flex items-start justify-between gap-3">
           <div>
@@ -134,8 +153,8 @@ export default function DishDetailPage() {
         {/* Meta */}
         <div className="grid grid-cols-2 gap-3">
           {[
-            { icon: Clock, label: "Pickup", value: `${format(new Date(dish.pickupFrom), "MMM d h:mma")} – ${format(new Date(dish.pickupTo), "h:mma")}` },
-            { icon: MapPin, label: "Location", value: dish.city },
+            { icon: Clock, label: "Pickup", value: formatPickupDayLabel(dish.pickupFrom) + " " + formatPickupRange(dish.pickupFrom, dish.pickupTo) },
+            { icon: MapPin, label: "Location", value: dish.address || dish.city },
             { icon: Users, label: "Servings", value: `${dish.servings} servings` },
             { icon: Star, label: "Category", value: `${CATEGORY_EMOJI[dish.category]} ${dish.category.replace("_", " ")}` },
           ].map(({ icon: Icon, label, value }) => (

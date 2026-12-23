@@ -1,4 +1,10 @@
-import { haversineDistance, getBoundingBox } from "@/lib/geo";
+import {
+  distanceFromViewer,
+  formatDistance,
+  getBoundingBox,
+  haversineDistance,
+  resolveViewerLocation,
+} from "@/lib/geo";
 
 describe("haversineDistance", () => {
   it("returns 0 for same coordinates", () => {
@@ -44,5 +50,68 @@ describe("getBoundingBox", () => {
     const small = getBoundingBox(40, -74, 1);
     const large = getBoundingBox(40, -74, 10);
     expect(large.maxLat - large.minLat).toBeGreaterThan(small.maxLat - small.minLat);
+  });
+});
+
+describe("formatDistance", () => {
+  it("shows whole metres under 1 km", () => {
+    expect(formatDistance(0.5)).toBe("500 m away");
+    expect(formatDistance(0.05)).toBe("50 m away");
+    expect(formatDistance(0.999)).toBe("999 m away");
+  });
+
+  it("shows one decimal place in kilometres at 1 km and above", () => {
+    expect(formatDistance(1)).toBe("1.0 km away");
+    expect(formatDistance(2.34)).toBe("2.3 km away");
+    expect(formatDistance(12)).toBe("12.0 km away");
+  });
+
+  it("shows 0 m away for a zero distance", () => {
+    expect(formatDistance(0)).toBe("0 m away");
+  });
+});
+
+describe("resolveViewerLocation", () => {
+  it("prefers the granted geolocation over the saved area", () => {
+    expect(
+      resolveViewerLocation({ lat: 31.5, lng: 74.3 }, { latitude: 33.7, longitude: 73.1 })
+    ).toEqual({ lat: 31.5, lng: 74.3 });
+  });
+
+  it("falls back to the saved area when geolocation is unavailable", () => {
+    expect(resolveViewerLocation(null, { latitude: 33.7, longitude: 73.1 })).toEqual({
+      lat: 33.7,
+      lng: 73.1,
+    });
+  });
+
+  it("returns null when neither location is available", () => {
+    expect(resolveViewerLocation(null, null)).toBeNull();
+    expect(resolveViewerLocation(null, {})).toBeNull();
+    expect(resolveViewerLocation(undefined, undefined)).toBeNull();
+  });
+
+  it("returns null when the saved area is incomplete", () => {
+    expect(resolveViewerLocation(null, { latitude: 33.7 })).toBeNull();
+    expect(resolveViewerLocation(null, { longitude: 73.1 })).toBeNull();
+  });
+});
+
+describe("distanceFromViewer", () => {
+  it("returns the haversine distance when both locations are known", () => {
+    expect(distanceFromViewer({ lat: 0, lng: 0 }, 0, 1)).toBeCloseTo(111.195, 1);
+  });
+
+  it("returns 0 when the viewer is at the dish", () => {
+    expect(distanceFromViewer({ lat: 31.5, lng: 74.3 }, 31.5, 74.3)).toBe(0);
+  });
+
+  it("returns null when the viewer location is missing", () => {
+    expect(distanceFromViewer(null, 31.5, 74.3)).toBeNull();
+  });
+
+  it("returns null when the dish coordinates are missing", () => {
+    expect(distanceFromViewer({ lat: 31.5, lng: 74.3 }, null, 74.3)).toBeNull();
+    expect(distanceFromViewer({ lat: 31.5, lng: 74.3 }, 31.5, null)).toBeNull();
   });
 });

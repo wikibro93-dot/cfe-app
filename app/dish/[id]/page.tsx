@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/Button";
 import { ShareWhatsAppLocation } from "@/components/ShareWhatsAppLocation";
 import { Input } from "@/components/ui/Input";
 import { formatPickupDayLabel, formatPickupRange } from "@/lib/pickup-time";
+import { distanceFromViewer, formatDistance, resolveViewerLocation } from "@/lib/geo";
 import toast from "react-hot-toast";
 import Link from "next/link";
 import dynamic from "next/dynamic";
@@ -26,7 +27,7 @@ const CATEGORY_EMOJI: Record<string, string> = {
 export default function DishDetailPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
-  const { user, setUser } = useAppStore();
+  const { user, setUser, userLocation } = useAppStore();
 
   // B6: the dish route has no AuthGuard, so load the session user into the
   // store when it is empty — BottomNav only renders for a signed-in user.
@@ -102,6 +103,11 @@ export default function DishDetailPage() {
   const isAvailable = dish.status === "AVAILABLE";
   const canSwap = isAvailable && !isOwnDish;
 
+  // P4: distance from the viewer's granted location, falling back to their
+  // saved area; hidden entirely when neither is available (never an error).
+  const viewerLocation = resolveViewerLocation(userLocation, user);
+  const distance = distanceFromViewer(viewerLocation, dish.latitude, dish.longitude);
+
   return (
     <div className="min-h-screen bg-stone-50 pb-24">
       {/* Image hero */}
@@ -167,6 +173,14 @@ export default function DishDetailPage() {
             </div>
           ))}
         </div>
+
+        {/* Distance (P4): only the distance is shown, never the exact address. */}
+        {distance !== null && (
+          <div className="flex items-center gap-1.5 text-sm text-stone-600">
+            <MapPin size={14} className="text-green-600" />
+            <span className="font-semibold">{formatDistance(distance)}</span>
+          </div>
+        )}
 
         {/* Ingredients */}
         {dish.ingredients?.length > 0 && (

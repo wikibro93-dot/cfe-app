@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { MapPin, Clock, Star, Zap, Heart } from "lucide-react";
-import { format, isToday, isTomorrow } from "date-fns";
+import { formatPickupDayLabel, formatPickupRange } from "@/lib/pickup-time";
 import { useAppStore } from "@/store/appStore";
 import { t } from "@/lib/i18n";
 import { haversineDistance } from "@/lib/geo";
@@ -26,6 +26,7 @@ interface DishCardProps {
     latitude: number;
     longitude: number;
     city: string;
+    address?: string;
     isSwappable: boolean;
     isFree: boolean;
     tags: string[];
@@ -61,10 +62,7 @@ const STATUS_COLORS: Record<string, string> = {
 };
 
 function formatPickupTime(from: string, to: string): string {
-  const fromDate = new Date(from);
-  const toDate = new Date(to);
-  const prefix = isToday(fromDate) ? "Today" : isTomorrow(fromDate) ? "Tomorrow" : format(fromDate, "MMM d");
-  return `${prefix} ${format(fromDate, "h:mm")}–${format(toDate, "h:mma")}`;
+  return formatPickupDayLabel(from) + " " + formatPickupRange(from, to);
 }
 
 export function DishCard({ dish }: DishCardProps) {

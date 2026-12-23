@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef } from "react";
+import { useState, useRef, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { Camera, Plus, X, MapPin } from "lucide-react";
 import { useAppStore } from "@/store/appStore";
@@ -10,6 +10,12 @@ import { Header } from "@/components/layout/Header";
 import toast from "react-hot-toast";
 import { useQueryClient } from "@tanstack/react-query";
 import { uploadImage } from "@/lib/upload";
+import dynamic from "next/dynamic";
+
+const LocationPicker = dynamic(
+  () => import("@/components/map/DishMap").then((map) => map.LocationPicker),
+  { ssr: false, loading: () => <div className="h-56 animate-shimmer rounded-xl" /> }
+);
 
 const CATEGORIES = [
   { value: "MAIN_COURSE", label: "Main Course", emoji: "🍛" },
@@ -39,6 +45,7 @@ export default function PostPage() {
     priceMoney: "",
     pickupFrom: "",
     pickupTo: "",
+    address: "",
     isSwappable: true,
     isFree: false,
     ingredients: [] as string[],
@@ -50,6 +57,13 @@ export default function PostPage() {
   const [loading, setLoading] = useState(false);
   const [gettingLocation, setGettingLocation] = useState(false);
   const [location, setLocation] = useState<{ lat: number; lng: number } | null>(userLocation);
+  const [locationMethod, setLocationMethod] = useState<"map tap" | "current location" | null>(
+    userLocation ? "current location" : null
+  );
+  const handleMapLocationChange = useCallback((loc: { lat: number; lng: number }) => {
+    setLocation(loc);
+    setLocationMethod("map tap");
+  }, []);
 
   const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -77,6 +91,7 @@ export default function PostPage() {
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         setLocation({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+        setLocationMethod("current location");
         setGettingLocation(false);
         toast.success("Location captured!");
       },
@@ -90,7 +105,21 @@ export default function PostPage() {
   const handleSubmit = async () => {
     if (!form.title.trim()) return toast.error("Add a dish title");
     if (!form.pickupFrom || !form.pickupTo) return toast.error("Set pickup time");
-    if (!location) return toast.error("Set your location");
+    const hasValidLocation =
+      location &&
+      Number.isFinite(location.lat) &&
+      Number.isFinite(location.lng) &&
+      location.lat >= -90 &&
+      location.lat <= 90 &&
+      location.lng >= -180 &&
+      location.lng <= 180;
+    if (!hasValidLocation) {
+      return toast.error(
+        form.address.trim()
+          ? "Tap the map to place your pickup pin (or use your current location)"
+          : "Set your location"
+      );
+    }
 
     setLoading(true);
     try {
@@ -114,6 +143,7 @@ export default function PostPage() {
           image: imageUrl,
           latitude: location.lat,
           longitude: location.lng,
+          address: form.address,
           city: user?.city || "Unknown",
           country: user?.country || "Unknown",
         }),
@@ -290,17 +320,41 @@ export default function PostPage() {
 
         {/* Location */}
         <div className="bg-white rounded-2xl border border-stone-100 p-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm font-bold text-stone-800">📍 Pickup Location</p>
-              <p className="text-xs text-stone-400">
-                {location ? `${location.lat.toFixed(4)}, ${location.lng.toFixed(4)}` : "Not set"}
-              </p>
+          <div className="space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-stone-800">📍 Pickup Location</p>
+                <p className="text-xs text-stone-500 mt-1">
+                  {location
+                    ? `Pin set by ${locationMethod ?? "map tap"} · ${location.lat.toFixed(5)}, ${location.lng.toFixed(5)}`
+                    : "No pickup pin set"}
+                </p>
+                <p className="text-xs text-stone-400 mt-1 break-words">
+                  Address: {form.address.trim() || "Not provided"}
+                </p>
+              </div>
+              <Button variant="outline" size="sm" onClick={getLocation} loading={gettingLocation}>
+                <MapPin size={14} />
+                {location ? "Update" : "Set Location"}
+              </Button>
             </div>
-            <Button variant="outline" size="sm" onClick={getLocation} loading={gettingLocation}>
-              <MapPin size={14} />
-              {location ? "Update" : "Set Location"}
-            </Button>
+            <Input
+              label="Pickup address / area"
+              placeholder="Street address or neighbourhood"
+              autoComplete="street-address"
+              value={form.address}
+              onChange={(e) => setForm((f) => ({ ...f, address: e.target.value }))}
+            />
+            <div>
+              <p className="text-xs text-stone-500 mb-2">
+                Tap the map to place your pickup pin, or drag the pin to adjust it.
+              </p>
+              <LocationPicker
+                value={location}
+                onChange={handleMapLocationChange}
+                height="224px"
+              />
+            </div>
           </div>
         </div>
 

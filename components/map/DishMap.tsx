@@ -433,7 +433,7 @@ export function LocationPicker({
 }) {
   const mapRef = useRef<HTMLDivElement>(null);
   const mapInstanceRef = useRef<any>(null);
-  const markerRef = useRef<any>(null);
+  const markerRef = useRef<L.Marker | null>(null);
 
   useEffect(() => {
     if (!mapRef.current || typeof window === "undefined") return;
@@ -456,24 +456,21 @@ export function LocationPicker({
       keepBuffer: 4,
     }).addTo(map);
 
-    if (value) {
-      markerRef.current = L.marker([value.lat, value.lng], { draggable: true }).addTo(map);
-      markerRef.current.on("dragend", (e: any) => {
-        const pos = e.target.getLatLng();
+    const addMarker = (lat: number, lng: number) => {
+      const marker = L.marker([lat, lng], { draggable: true }).addTo(map);
+      marker.on("dragend", () => {
+        const pos = marker.getLatLng();
         onChange({ lat: pos.lat, lng: pos.lng });
       });
-    }
+      markerRef.current = marker;
+    };
 
     map.on("click", (e: any) => {
       const { lat, lng } = e.latlng;
       if (markerRef.current) {
         markerRef.current.setLatLng([lat, lng]);
       } else {
-        markerRef.current = L.marker([lat, lng], { draggable: true }).addTo(map);
-        markerRef.current.on("dragend", (ev: any) => {
-          const pos = ev.target.getLatLng();
-          onChange({ lat: pos.lat, lng: pos.lng });
-        });
+        addMarker(lat, lng);
       }
       onChange({ lat, lng });
     });
@@ -486,6 +483,23 @@ export function LocationPicker({
       markerRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    if (!map || !value) return;
+
+    if (markerRef.current) {
+      markerRef.current.setLatLng([value.lat, value.lng]);
+    } else {
+      const marker = L.marker([value.lat, value.lng], { draggable: true }).addTo(map);
+      marker.on("dragend", () => {
+        const pos = marker.getLatLng();
+        onChange({ lat: pos.lat, lng: pos.lng });
+      });
+      markerRef.current = marker;
+    }
+    map.setView([value.lat, value.lng], map.getZoom());
+  }, [value?.lat, value?.lng, onChange]);
 
   return (
     <div className="space-y-1.5">

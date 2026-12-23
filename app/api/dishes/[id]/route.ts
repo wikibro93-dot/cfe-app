@@ -106,7 +106,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       return badRequest("Invalid ingredients");
     }
 
-    const updated = await prisma.dish.update({
+    const mergedIsFree = body.isFree !== undefined ? body.isFree : dish.isFree; const mergedPrice = body.priceCredits !== undefined ? parseFloat(body.priceCredits) : dish.priceCredits; const mergedFrom = body.pickupFrom !== undefined ? new Date(body.pickupFrom) : dish.pickupFrom; const mergedTo = body.pickupTo !== undefined ? new Date(body.pickupTo) : dish.pickupTo; const dishError = validateDishInput({ pickupFrom: mergedFrom, pickupTo: mergedTo, priceCredits: mergedPrice, isFree: mergedIsFree }); if (dishError) return badRequest(dishError); const updated = await prisma.dish.update({
       where: { id },
       data: {
         ...(body.title && { title: body.title.trim() }),
@@ -116,7 +116,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
         ...(body.status && { status: body.status }),
         ...(body.pickupFrom && { pickupFrom: new Date(body.pickupFrom) }),
         ...(body.pickupTo && { pickupTo: new Date(body.pickupTo) }),
-        ...(body.priceCredits !== undefined && { priceCredits: parseFloat(body.priceCredits) }),
+        ...((body.priceCredits !== undefined || body.isFree !== undefined) && { priceCredits: effectivePriceCredits(body.priceCredits !== undefined ? parseFloat(body.priceCredits) : dish.priceCredits, mergedIsFree) }),
         ...(body.image !== undefined && { image: body.image }),
         ...(body.isSwappable !== undefined && { isSwappable: body.isSwappable }),
         ...(body.isFree !== undefined && { isFree: body.isFree }),

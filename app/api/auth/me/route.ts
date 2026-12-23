@@ -8,10 +8,12 @@ export async function GET(req: NextRequest) {
   try {
     const user = await getAuthUser(req);
     if (!user) return unauthorized();
+
     // Get unread notification count
     const unreadCount = await prisma.notification.count({
       where: { userId: user.id, read: false },
     });
+
     return success({
       id: user.id,
       name: user.name,
@@ -37,8 +39,8 @@ export async function GET(req: NextRequest) {
       unreadCount,
     });
   } catch (error) {
-    console.error("GET /api/auth/me error:", error);
-    return serverError("Failed to fetch user");
+    console.error("Get me error:", error);
+    return serverError();
   }
 }
 
@@ -46,104 +48,83 @@ export async function PUT(req: NextRequest) {
   try {
     const user = await getAuthUser(req);
     if (!user) return unauthorized();
-    const body = await req.json();
-    const data: Record<string, unknown> = {};
-    if (body.name !== undefined) {
-      if (typeof body.name !== "string" || !body.name.trim() || body.name.length > 100) {
-        return badRequest("Name is required and must be 100 characters or less");
-      }
-      data.name = body.name.trim();
+
+    const { name, email, bio, avatar, latitude, longitude, city, country, language, currency, phone } =
+      await req.json();
+
+    if (name !== undefined && (typeof name !== "string" || name.trim().length < 1 || name.length > 100)) {
+      return badRequest("Name must be 1–100 characters");
     }
-    // An email added (or changed) here is stored as unverified: the app
-    // has no email-verification flow, and an unverified address must
-    // never be used to link accounts (see the social sign-in route).
-    // Only apply it when it actually differs, so saving the profile
-    // never clears a verified email.
-    const email =
-      typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
-    if (email) {
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 100) {
-        return badRequest("Enter a valid email address");
-      }
-      if (email !== user.email) {
-        const taken = await prisma.user.findUnique({ where: { email } });
-        if (taken && taken.id !== user.id) {
+    if (email !== undefined && email !== null && email !== "" && (typeof email !== "string" || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) || email.trim().length > 100)) {
+      return badRequest("Enter a valid email address");
+    }
+    if (bio !== undefined && bio !== null && (typeof bio !== "string" || bio.length > 500)) {
+      return badRequest("Bio must be at most 500 characters");
+    }
+    if (avatar !== undefined && avatar !== null && avatar !== "" && !(typeof avatar === "string" && avatar.startsWith("https://res.cloudinary.com/"))) {
+      return badRequest("Avatar must be a Cloudinary upload URL");
+    }
+    if (latitude !== undefined && latitude !== null && (!Number.isFinite(Number(latitude)) || Number(latitude) < -90 || Number(latitude) > 90)) {
+      return badRequest("Invalid latitude");
+    }
+    if (longitude !== undefined && longitude !== null && (!Number.isFinite(Number(longitude)) || Number(longitude) < -180 || Number(longitude) > 180)) {
+      return badRequest("Invalid longitude");
+    }
+    if (city !== undefined && city !== null && (typeof city !== "string" || city.length > 100)) {
+      return badRequest("City must be at most 100 characters");
+    }
+    if (country !== undefined && country !== null && (typeof country !== "string" || country.length > 100)) {
+      return badRequest("Country must be at most 100 characters");
+    }
+    if (language !== undefined && language !== null && !LANGUAGES.includes(language)) {
+      return badRequest("Invalid language");
+    }
+    if (currency !== undefined && currency !== null && !/^[A-Z]{3}$/.test(currency)) {
+      return badRequest("Invalid currency");
+    }
+    if (phone !== undefined && phone !== null && phone !== "" && (typeof phone !== "string" || !/^\+?[0-9\s\-()]+$/.test(phone))) {
+      return badRequest("Invalid phone number");
+    }
+
+    // A new or changed email is stored unverified: the app has no
+    // email-verification flow, and an unverified address is never used to
+    // link accounts. It is only applied when it actually differs from the
+    // stored one, so saving the profile never clears a verified email —
+    // and never when another account already owns the address.
+    let nextEmail: string | null | undefined;
+    if (email !== undefined && email !== null && email !== "") {
+      const candidate = email.trim().toLowerCase();
+      if (candidate !== user.email?.toLowerCase()) {
+        const owner = await prisma.user.findUnique({ where: { email: candidate } });
+        if (owner) {
           return badRequest("That email is already used by another account");
         }
-        data.email = email;
-        data.emailVerified = false;
+        nextEmail = candidate;
       }
+    } else if (email === "" && user.email !== null) {
+      nextEmail = null;
     }
-    if (body.bio !== undefined) {
-      if (typeof body.bio !== "string" || body.bio.length > 500) {
-        return badRequest("Bio must be 500 characters or less");
-      }
-      data.bio = body.bio.trim() || null;
-    }
-    if (body.phone !== undefined) {
-      if (body.phone === null || body.phone === "") {
-        data.phone = null;
-      } else if (typeof body.phone !== "string" || body.phone.length > 20) {
-        return badRequest("Phone number must be 20 characters or less");
-      } else {
-        const existing = await prisma.user.findUnique({
-          where: { phone: body.phone },
-        });
-        if (existing && existing.id !== user.id) {
-          return badRequest("Phone number is already in use");
-        }
-        data.phone = body.phone;
-      }
-    }
-    if (body.latitude !== undefined) {
-      if (typeof body.latitude !== "number" || body.latitude < -90 || body.latitude > 90) {
-        return badRequest("Latitude must be between -90 and 90");
-      }
-      data.latitude = body.latitude;
-    }
-    if (body.longitude !== undefined) {
-      if (typeof body.longitude !== "number" || body.longitude < -180 || body.longitude > 180) {
-        return badRequest("Longitude must be between -180 and 180");
-      }
-      data.longitude = body.longitude;
-    }
-    if (body.city !== undefined) {
-      if (typeof body.city !== "string" || body.city.length > 100) {
-        return badRequest("City must be 100 characters or less");
-      }
-      data.city = body.city.trim() || null;
-    }
-    if (body.country !== undefined) {
-      if (typeof body.country !== "string" || body.country.length > 100) {
-        return badRequest("Country must be 100 characters or less");
-      }
-      data.country = body.country.trim() || null;
-    }
-    if (body.language !== undefined) {
-      if (typeof body.language !== "string" || !LANGUAGES.includes(body.language)) {
-        return badRequest("Invalid language");
-      }
-      data.language = body.language;
-    }
-    if (body.currency !== undefined) {
-      if (typeof body.currency !== "string" || !/^[A-Z]{3}$/.test(body.currency)) {
-        return badRequest("Currency must be a 3-letter code");
-      }
-      data.currency = body.currency;
-    }
-    if (body.avatar !== undefined) {
-      if (body.avatar !== null && (typeof body.avatar !== "string" || body.avatar.length > 500)) {
-        return badRequest("Avatar URL must be 500 characters or less");
-      }
-      data.avatar = body.avatar || null;
-    }
+
     const updated = await prisma.user.update({
       where: { id: user.id },
-      data,
+      data: {
+        ...(name && { name: name.trim() }),
+        ...(nextEmail !== undefined && { email: nextEmail, emailVerified: false }),
+        ...(bio !== undefined && { bio }),
+        ...(avatar && { avatar }),
+        ...(latitude !== undefined && { latitude: Number(latitude) }),
+        ...(longitude !== undefined && { longitude: Number(longitude) }),
+        ...(city && { city }),
+        ...(country && { country }),
+        ...(language && { language }),
+        ...(currency && { currency }),
+        ...(phone !== undefined && { phone: phone ? phone.trim() : null }),
+      },
     });
-    return success({ message: "Profile updated successfully", user: updated });
+
+    return success({ message: "Profile updated", user: updated });
   } catch (error) {
-    console.error("PUT /api/auth/me error:", error);
-    return serverError("Failed to update profile");
+    console.error("Update profile error:", error);
+    return serverError();
   }
 }

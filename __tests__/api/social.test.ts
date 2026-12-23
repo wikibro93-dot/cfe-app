@@ -11,6 +11,7 @@ jest.mock("@/lib/db", () => {
 const mockDecoded = {
   uid: "firebase-uid-1",
   email: "Test@Example.com",
+  email_verified: true,
   name: "Test User",
   picture: "https://lh3.googleusercontent.com/photo.jpg",
   firebase: {
@@ -105,6 +106,88 @@ describe("POST /api/auth/social", () => {
         data: expect.objectContaining({ amount: 10, type: "BONUS" }),
       })
     );
+  });
+
+  it("creates a user with no email when the token has none", async () => {
+    // A Facebook account without an email: the Firebase UID is the
+    // identity, so sign-in succeeds and the user record keeps email null.
+    // No placeholder email is ever invented.
+    (verifyFirebaseIdToken as jest.Mock).mockResolvedValueOnce({
+      ...mockDecoded,
+      email: undefined,
+      email_verified: undefined,
+      firebase: { sign_in_provider: "facebook.com", auth_time: "2026-11-25T00:00:00Z" },
+    });
+    mockPrisma.user.findUnique.mockResolvedValueOnce(null); // no UID match
+    (mockPrisma.user.create as jest.Mock).mockResolvedValueOnce({
+      ...mockUser,
+      email: null,
+      emailVerified: false,
+      firebaseUid: "firebase-uid-1",
+      authProvider: "FACEBOOK",
+    });
+    const res = await social(
+      makeReq("/api/auth/social", { method: "POST", body: { idToken: "tok" } })
+    );
+    expect(res.status).toBe(200);
+    const body = await readBody(res);
+    expect(body.isNewUser).toBe(true);
+    expect(body.user.email).toBeNull();
+    expect(body.user.emailVerified).toBe(false);
+    expect(body.user.credits).toBe(10);
+    expect(mockPrisma.$transaction).toHaveBeenCalled();
+    expect(mockPrisma.creditTransaction.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ amount: 10, type: "BONUS" }),
+      })
+    );
+    const createData = (mockPrisma.user.create as jest.Mock).mock.calls[0][0].data;
+    expect(createData.email).toBeNull();
+    expect(createData.emailVerified).toBe(false);
+  });
+
+  it("does not link by an unverified email", async () => {
+    // An unverified email in the token must never claim an existing
+    // account: a fresh account is created instead, with email null.
+    (verifyFirebaseIdToken as jest.Mock).mockResolvedValueOnce({
+      ...mockDecoded,
+      email_verified: false,
+    });
+    mockPrisma.user.findUnique.mockResolvedValueOnce(null); // no UID match
+    const res = await social(
+      makeReq("/api/auth/social", { method: "POST", body: { idToken: "tok" } })
+    );
+    expect(res.status).toBe(200);
+    expect((await readBody(res)).isNewUser).toBe(true);
+    expect(mockPrisma.$transaction).toHaveBeenCalled();
+    expect(mockPrisma.user.update).not.toHaveBeenCalled();
+    const createData = (mockPrisma.user.create as jest.Mock).mock.calls[0][0].data;
+    expect(createData.email).toBeNull();
+    expect(createData.emailVerified).toBe(false);
+  });
+
+  it("links by email when the token email is verified", async () => {
+    (verifyFirebaseIdToken as jest.Mock).mockResolvedValueOnce({
+      ...mockDecoded,
+      email: "Other@Example.com",
+      email_verified: true,
+      firebase: { sign_in_provider: "facebook.com", auth_time: "2026-11-25T00:00:00Z" },
+    });
+    mockPrisma.user.findUnique
+      .mockResolvedValueOnce(null) // no UID match
+      .mockResolvedValueOnce({ ...mockUser, email: "other@example.com" }); // email match
+    const res = await social(
+      makeReq("/api/auth/social", { method: "POST", body: { idToken: "tok" } })
+    );
+    expect(res.status).toBe(200);
+    expect((await readBody(res)).isNewUser).toBe(false);
+    expect(mockPrisma.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: mockUser.id } })
+    );
+    const updateData = (mockPrisma.user.update as jest.Mock).mock.calls[0][0].data;
+    expect(updateData.firebaseUid).toBe("firebase-uid-1");
+    expect(updateData.authProvider).toBe("FACEBOOK");
+    expect(updateData.emailVerified).toBe(true);
   });
 
   it("rate limits after 5 sign-ins from one IP", async () => {

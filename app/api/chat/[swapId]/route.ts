@@ -78,6 +78,21 @@ export async function POST(
       },
     });
 
+    // M3: notify the other participant about the new chat message.
+    const otherUserId = swap.buyerId === user.id ? swap.cookId : swap.buyerId;
+    const preview =
+      text.trim().length > 100 ? `${text.trim().slice(0, 100)}…` : text.trim();
+    await prisma.notification.create({
+      data: {
+        userId: otherUserId,
+        type: "CHAT_MESSAGE",
+        title: `New message from ${user.name}`,
+        body: `${user.name}: ${preview}`,
+        swapId: swap.id,
+        data: { swapId: swap.id, dishId: swap.dishId },
+      },
+    });
+
     return success(
       {
         id: message.id,

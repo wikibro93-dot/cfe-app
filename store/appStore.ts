@@ -9,6 +9,9 @@ interface User {
   // Phone is null for social sign-in accounts (Google/Facebook).
   phone: string | null;
   email?: string | null;
+  // True only when the email was verified by the sign-in provider.
+  // An address added in the profile stays unverified.
+  emailVerified?: boolean;
   role: string;
   credits: number;
   avatar?: string;
@@ -35,7 +38,7 @@ interface AppState {
   userLocation: { lat: number; lng: number } | null;
   radius: number; // km
   notificationCount: number;
-
+  
   setUser: (user: User | null) => void;
   setLanguage: (lang: Language) => void;
   setCurrency: (currency: CurrencyCode) => void;
@@ -55,7 +58,7 @@ export const useAppStore = create<AppState>()(
       userLocation: null,
       radius: 5,
       notificationCount: 0,
-
+      
       setUser: (user) => set({ user }),
       setLanguage: (language) => set({ language }),
       setCurrency: (currency) => set({ currency }),

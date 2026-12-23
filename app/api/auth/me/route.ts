@@ -18,6 +18,8 @@ export async function GET(req: NextRequest) {
       id: user.id,
       name: user.name,
       phone: user.phone,
+      email: user.email,
+      emailVerified: user.emailVerified,
       role: user.role,
       credits: user.credits,
       avatar: user.avatar,
@@ -47,11 +49,14 @@ export async function PUT(req: NextRequest) {
     const user = await getAuthUser(req);
     if (!user) return unauthorized();
 
-    const { name, bio, avatar, latitude, longitude, city, country, language, currency, phone } =
+    const { name, email, bio, avatar, latitude, longitude, city, country, language, currency, phone } =
       await req.json();
 
     if (name !== undefined && (typeof name !== "string" || name.trim().length < 1 || name.length > 100)) {
       return badRequest("Name must be 1–100 characters");
+    }
+    if (email !== undefined && email !== null && email !== "" && (typeof email !== "string" || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) || email.trim().length > 100)) {
+      return badRequest("Enter a valid email address");
     }
     if (bio !== undefined && bio !== null && (typeof bio !== "string" || bio.length > 500)) {
       return badRequest("Bio must be at most 500 characters");
@@ -81,10 +86,30 @@ export async function PUT(req: NextRequest) {
       return badRequest("Invalid phone number");
     }
 
+    // A new or changed email is stored unverified: the app has no
+    // email-verification flow, and an unverified address is never used to
+    // link accounts. It is only applied when it actually differs from the
+    // stored one, so saving the profile never clears a verified email —
+    // and never when another account already owns the address.
+    let nextEmail: string | null | undefined;
+    if (email !== undefined && email !== null && email !== "") {
+      const candidate = email.trim().toLowerCase();
+      if (candidate !== user.email?.toLowerCase()) {
+        const owner = await prisma.user.findUnique({ where: { email: candidate } });
+        if (owner) {
+          return badRequest("That email is already used by another account");
+        }
+        nextEmail = candidate;
+      }
+    } else if (email === "" && user.email !== null) {
+      nextEmail = null;
+    }
+
     const updated = await prisma.user.update({
       where: { id: user.id },
       data: {
         ...(name && { name: name.trim() }),
+        ...(nextEmail !== undefined && { email: nextEmail, emailVerified: false }),
         ...(bio !== undefined && { bio }),
         ...(avatar && { avatar }),
         ...(latitude !== undefined && { latitude: Number(latitude) }),

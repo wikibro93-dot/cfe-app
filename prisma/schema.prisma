@@ -17,7 +17,13 @@ model User {
   phone           String?  @unique
   // Email from the social provider (verified by Google/Facebook), used to
   // link one person's Google and Facebook sign-ins to a single account.
+  // Only a provider-verified email links accounts; an unverified address
+  // (e.g. one added later in the profile) never does.
   email           String?  @unique
+  // True only when the email was verified by the sign-in provider.
+  // An address added later in the profile stays false: the app has no
+  // email-verification flow, so it is never used to link accounts.
+  emailVerified Boolean  @default(false)
   // Firebase Auth user id, set on social sign-in.
   firebaseUid     String?  @unique
   authProvider    AuthProvider?
@@ -115,8 +121,8 @@ model Swap {
   message      String?
   confirmedAt  DateTime?
   pickedUpAt   DateTime?
-    autoCompleteAt DateTime?
-      reminderSentAt DateTime?
+      autoCompleteAt DateTime?
+        reminderSentAt DateTime?
   cancelledAt  DateTime?
   cancelReason String?
   // Latest buyer location, updated by POST /api/swaps/[id]/location.

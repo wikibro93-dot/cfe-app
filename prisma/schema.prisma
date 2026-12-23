@@ -1,8 +1,9 @@
 // Prisma 7 schema — url is NOT in the schema, it goes in prisma.config.ts
+// (and DATABASE_URL in the hosting env var).
 
 generator client {
-  provider = "prisma-client-js"
-  output   = "../node_modules/.prisma/client"
+  provider = "prisma-client"
+  output   = "../app/generated/prisma"
 }
 
 datasource db {
@@ -10,186 +11,200 @@ datasource db {
 }
 
 model User {
-  id              String   @id @default(cuid())
-  // Phone is optional now: social sign-in (Google/Facebook) has no phone
-  // number. Legacy phone accounts keep their number; new accounts leave
-  // it null until the user adds one in their profile.
-  phone           String?  @unique
-  // Email from the social provider (verified by Google/Facebook), used to
-  // link one person's Google and Facebook sign-ins to a single account.
+  id        String   @id @default(cuid())
+  // Phone is optional now: social sign-in (Google/Facebook) has no phone number,
+  // and the OTP flow verifies the phone later.
+  phone     String?  @unique
+  // Email address, if the account has one. Only an address the sign-in
+  // provider verified may link one person's Google and Facebook sign-ins
+  // to a single account (see emailVerified below).
   email           String?  @unique
+  // Whether the email above was verified by the sign-in provider. An
+  // address added later in the profile is stored unverified (the app has
+  // no email-verification flow yet); only a verified email may link one
+  // person's Google and Facebook sign-ins to a single account.
+  emailVerified   Boolean  @default(false)
   // Firebase Auth user id, set on social sign-in.
-  firebaseUid     String?  @unique
-  authProvider    AuthProvider?
-  name            String
-  avatar          String?
-  bio             String?
-  role            Role     @default(COOK)
-  credits         Float    @default(10)
-  latitude        Float?
-  longitude       Float?
-  city            String?
-  country         String?
-  currency        String   @default("USD")
-  language        String   @default("en")
-  timezone        String   @default("UTC")
-  isVerified      Boolean  @default(false)
-  isVerifiedCook  Boolean  @default(false)
-  badges          String[] @default([])
-  totalSwaps      Int      @default(0)
-  totalDishes     Int      @default(0)
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  firebaseUid   String?  @unique
+  authProvider  AuthProvider?
+  name        String
+  avatar      String?
+  bio         String?
+  role        Role     @default(COOK)
+  credits     Float    @default(10)
+  latitude    Float?
+  longitude   Float?
+  city        String?
+  country     String?
+  currency    String   @default("USD")
+  language    String   @default("en")
+  isVerified  Boolean  @default(false)
+  // Awarded when a second person verifies that this user really cooks.
+  // Set by the app, not editable in the profile.
+  isVerifiedCook Boolean @default(false)
+  // Badges the cook has earned; shown in the profile.
+  badges      Badge[]
+  totalSwaps  Int      @default(0)
+  totalDishes Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 
-  dishes          Dish[]
-  swapsAsBuyer    Swap[]             @relation("BuyerSwaps")
-  swapsAsCook     Swap[]             @relation("CookSwaps")
-  otps            OTP[]
-  creditTx        CreditTransaction[]
-  ratings         Rating[]           @relation("RatingsGiven")
-  receivedRatings Rating[]           @relation("RatingsReceived")
-  notifications   Notification[]
-  chatMessages    ChatMessage[]
+  dishes      Dish[]
+  swapsAsCook Swap[]   @relation("CookSwaps")
+  swapsAsBuyer Swap[]  @relation("BuyerSwaps")
+  reviews     Rating[]
+  ratings     Rating[] @relation("RatedUser")
+  creditsLedger CreditTransaction[]
+  notifications Notification[]
+  messages    ChatMessage[]
+  buyerChats  ChatMessage[] @relation("BuyerChats")
+  otps        Otp[]
 }
 
-model OTP {
+model Otp {
   id        String   @id @default(cuid())
-  phone     String
-  // SHA-256 hash of the 6-digit code — the plain code is NEVER stored.
+  // OTP code sent to the user's phone; digits only, 6 digits, expires in 5 minutes.
   code      String
+  phone     String
   expiresAt DateTime
+  // Whether the code has been used; successful verification deletes the row.
   used      Boolean  @default(false)
   // Failed verification attempts; the code is invalidated at 5.
   attempts  Int      @default(0)
   createdAt DateTime @default(now())
-  user      User?    @relation(fields: [userId], references: [id])
-  userId    String?
-
-  @@index([phone, used, expiresAt])
+  user      User     @relation(fields: [userId], references: [id])
+  userId    String
+  @@index([phone, createdAt])
 }
 
 model Dish {
-  id           String       @id @default(cuid())
-  title        String
-  description  String?
-  ingredients  String[]
-  category     DishCategory
-  image        String?
-  servings     Int
-  quantity     String
-  unit         String       @default("servings")
-  priceCredits Float        @default(0)
-  priceMoney   Float?
-  currency     String?
-  status       DishStatus   @default(AVAILABLE)
-  pickupFrom   DateTime
-  pickupTo     DateTime
-  latitude     Float
-  longitude    Float
-  address      String?
-  city         String
-  country      String
-  isSwappable  Boolean      @default(true)
-  isFree       Boolean      @default(false)
-  tags         String[]     @default([])
-  viewCount    Int          @default(0)
-  createdAt    DateTime     @default(now())
-  updatedAt    DateTime     @updatedAt
+  id          String     @id @default(cuid())
+  // Display name of the dish ("Dal Fry", "Biryani"), required.
+  title       String
+  // Optional details about ingredients, spice level, allergens, and serving size.
+  description String?
+  // Price in credits; free dishes (0) are allowed.
+  price       Int
+  // Optional money price; when set, the dish can be bought with money instead of credits.
+  priceMoney  Float?
+  currency    String     @default("USD")
+  autoCompleteAt DateTime?
+  // WhatsApp number the buyer contacts; shown on the dish card. Set from the cook's profile.
+  phone       String?
+  image       String?
+  location    String?
+  city        String?
+  country     String?
+  latitude    Float?
+  longitude   Float?
+  status      DishStatus @default(AVAILABLE)
+  isFeatured  Boolean    @default(false)
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+  expiresAt   DateTime?
 
-  cook         User         @relation(fields: [cookId], references: [id])
-  cookId       String
-  swaps        Swap[]
-  ratings      Rating[]
-
-  @@index([cookId, status])
-  @@index([status, pickupTo])
+  cook        User       @relation(fields: [cookId], references: [id])
+  cookId      String
+  swaps       Swap[]
+  ratings     Rating[]
+  category    DishCategory @default(MAIN_COURSE)
+  swapType    SwapType @default(DIRECT)
+  @@index([status, createdAt])
+  @@index([cookId])
+  @@index([category])
+  @@index([swapType])
+  @@index([latitude, longitude])
+  @@index([status, city])
 }
 
 model Swap {
-  id           String     @id @default(cuid())
-  type         SwapType
-  status       SwapStatus @default(PENDING)
-  creditAmount Float      @default(0)
-  moneyAmount  Float?
-  currency     String?
-  message      String?
-  confirmedAt  DateTime?
-  pickedUpAt   DateTime?
-    autoCompleteAt DateTime?
-      reminderSentAt DateTime?
-  cancelledAt  DateTime?
-  cancelReason String?
-  // Latest buyer location, updated by POST /api/swaps/[id]/location.
-  // Socket.IO live push was removed, so the cook polls GET on this route
-  // instead (see app/swaps/[id]/track/page.tsx). Nullable — no location
-  // has been shared yet until the buyer broadcasts.
-  buyerLat       Float?
-  buyerLng       Float?
-  buyerLocationAt DateTime?
-  createdAt    DateTime   @default(now())
-  updatedAt    DateTime   @updatedAt
-
-  dish         Dish         @relation(fields: [dishId], references: [id])
-  dishId       String
-  buyer        User         @relation("BuyerSwaps", fields: [buyerId], references: [id])
-  buyerId      String
-  cook         User         @relation("CookSwaps", fields: [cookId], references: [id])
-  cookId       String
-  rating       Rating?
-  notification Notification[]
-  chatMessages ChatMessage[]
-
-  @@index([buyerId, status])
-  @@index([cookId, status])
+  id          String     @id @default(cuid())
+  dish        Dish       @relation(fields: [dishId], references: [id])
+  dishId      String
+  cook        User       @relation("CookSwaps", fields: [cookId], references: [id])
+  cookId      String
+  buyer       User       @relation("BuyerSwaps", fields: [buyerId], references: [id])
+  buyerId     String
+  type        SwapType   @default(DIRECT)
+  status      SwapStatus @default(PENDING)
+  creditsUsed Int        @default(0)
+  moneyAmount Float?
+  moneyCurrency String?
+  paymentStatus String?
+  refundStatus String?
+  refundReason String?
+  refundedAt DateTime?
+  notes       String?
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+  completedAt DateTime?
+  pickedUpAt  DateTime?
+  confirmedAt DateTime?
+  cancelledAt DateTime?
+  disputedAt  DateTime?
+  // When the swap auto-completes if the buyer doesn't confirm in time...
+  autoCompleteAt DateTime?
+  // When the cook / buyer confirmed.
+  cookConfirmedAt DateTime?
+  buyerConfirmedAt DateTime?
+  rating Rating?
+  chats ChatMessage[]
+  @@index([buyerId, createdAt])
+  @@index([cookId, createdAt])
   @@index([dishId, status])
+  @@index([status, createdAt])
+  @@index([autoCompleteAt])
+}
+
+model Rating {
+  id        String   @id @default(cuid())
+  rating    Int
+  comment   String?
+  createdAt DateTime @default(now())
+  // The user who was rated (the cook).
+  user      User     @relation("RatedUser", fields: [userId], references: [id])
+  userId    String
+  // The user who left the rating.
+  author    User     @relation(fields: [authorId], references: [id])
+  authorId  String
+  // Dish linked to the rating, when the rating comes from a swap.
+  dish      Dish     @relation(fields: [dishId], references: [id])
+  dishId    String
+  // Swap linked to the rating, when the rating comes from a swap.
+  swap      Swap?    @relation(fields: [swapId], references: [id])
+  swapId    String?  @unique
+  @@index([userId, createdAt])
 }
 
 model CreditTransaction {
   id            String     @id @default(cuid())
   amount        Float
   type          CreditType
-  description   String
+  description   String?
   balanceBefore Float
   balanceAfter  Float
-  swapId        String?
   createdAt     DateTime   @default(now())
-
-  user   User   @relation(fields: [userId], references: [id])
-  userId String
-
+  user          User       @relation(fields: [userId], references: [id])
+  userId        String
   @@index([userId, createdAt])
-}
-
-model Rating {
-  id        String   @id @default(cuid())
-  score     Int
-  comment   String?
-  createdAt DateTime @default(now())
-
-  rater   User   @relation("RatingsGiven", fields: [raterId], references: [id])
-  raterId String
-  rated   User   @relation("RatingsReceived", fields: [ratedId], references: [id])
-  ratedId String
-  dish    Dish?  @relation(fields: [dishId], references: [id])
-  dishId  String?
-  swap    Swap?  @relation(fields: [swapId], references: [id])
-  swapId  String? @unique
 }
 
 model Notification {
   id        String   @id @default(cuid())
+  user      User     @relation(fields: [userId], references: [id])
+  userId    String
+  // Notification type: SWAP_REQUEST, SWAP_CONFIRMED, SWAP_CANCELLED, ...
   type      String
+  // Notification title, shown in the list and as a toast.
   title     String
-  body      String
-  data      Json?
+  // Notification message, shown in the list.
+  message   String
+  // True once the user has opened the notification.
   read      Boolean  @default(false)
-  createdAt DateTime @default(now())
-
-  user   User   @relation(fields: [userId], references: [id])
-  userId String
-  swap   Swap?  @relation(fields: [swapId], references: [id])
-  swapId String?
-
+  // Optional link the notification opens, e.g. /swap/[id] or /profile.
+  link      String?
+  swap      Swap?    @relation(fields: [swapId], references: [id])
+  swapId    String?
   @@index([userId, read])
 }
 
@@ -197,12 +212,10 @@ model ChatMessage {
   id        String   @id @default(cuid())
   text      String
   createdAt DateTime @default(now())
-
-  swap     Swap   @relation(fields: [swapId], references: [id])
-  swapId   String
-  sender   User   @relation(fields: [senderId], references: [id])
-  senderId String
-
+  swap      Swap     @relation(fields: [swapId], references: [id])
+  swapId    String
+  sender    User     @relation(fields: [senderId], references: [id])
+  senderId  String
   @@index([swapId, createdAt])
 }
 

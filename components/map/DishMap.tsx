@@ -465,21 +465,59 @@ export function LocationPicker({
       markerRef.current = marker;
     };
 
-    map.on("click", (e: any) => {
-      const { lat, lng } = e.latlng;
-      if (markerRef.current) {
-        markerRef.current.setLatLng([lat, lng]);
-      } else {
-        addMarker(lat, lng);
-      }
-      onChange({ lat, lng });
-    });
+        // Tap detection: Leaflet's map 'click' only fires when the pointer moves
+        // less than 3px between down and up (Draggable clickTolerance). A real
+        // finger tap drifts more than that, so the click is swallowed and the
+        // pin is never placed. Detect taps on the container ourselves with a
+        // human-friendly 12px tolerance, plus a native-click fallback for
+        // synthetic/programmatic clicks (which have no pointerdown/up).
+        const placePin = (clientX: number, clientY: number) => {
+                const rect = map.getContainer().getBoundingClientRect();
+                const latlng = map.containerPointToLatLng(L.point(clientX - rect.left, clientY - rect.top));
+                if (markerRef.current) {
+                          markerRef.current.setLatLng(latlng);
+                } else {
+                          addMarker(latlng.lat, latlng.lng);
+                }
+                onChange({ lat: latlng.lat, lng: latlng.lng });
+        };
 
+        const TAP_TOLERANCE_PX = 12;
+        let downPoint: { x: number; y: number } | null = null;
+        let suppressClickUntil = 0;
+        const container = map.getContainer();
+        const onPointerDown = (e: PointerEvent) => {
+                downPoint = { x: e.clientX, y: e.clientY };
+        };
+        const onPointerUp = (e: PointerEvent) => {
+                if (!downPoint) return;
+                const moved = Math.hypot(e.clientX - downPoint.x, e.clientY - downPoint.y);
+                downPoint = null;
+                suppressClickUntil = Date.now() + 300;
+                if (moved <= TAP_TOLERANCE_PX) placePin(e.clientX, e.clientY);
+        };
+        const onPointerCancel = () => {
+                downPoint = null;
+        };
+        const onClick = (e: MouseEvent) => {
+                if (Date.now() < suppressClickUntil) return;
+                placePin(e.clientX, e.clientY);
+        };
+        container.addEventListener("pointerdown", onPointerDown);
+        container.addEventListener("pointerup", onPointerUp);
+        container.addEventListener("pointercancel", onPointerCancel);
+        container.addEventListener("click", onClick);
+    
     mapInstanceRef.current = map;
-
+    
     return () => {
-      mapInstanceRef.current?.remove();
-      mapInstanceRef.current = null;
+            container.removeEventListener("pointerdown", onPointerDown);
+            container.removeEventListener("pointerup", onPointerUp);
+            container.removeEventListener("pointercancel", onPointerCancel);
+            container.removeEventListener("click", onClick);
+            mapInstanceRef.current?.remove();
+            mapInstanceRef.current = null;
+      
       markerRef.current = null;
     };
   }, []);

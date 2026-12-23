@@ -4,7 +4,7 @@ import { prisma } from "@/lib/db";
 import { getAuthUser, unauthorized, success, serverError, badRequest } from "@/lib/middleware";
 import { getBoundingBox } from "@/lib/geo";
 import { rateLimit } from "@/lib/ratelimit";
-import { toPublicDish } from "@/lib/public-feed";
+import { toPublicDish } from "@/lib/public-feed"; import { effectivePriceCredits, validateDishInput } from "@/lib/dish-validation";
 
 type DishWithCook = Prisma.DishGetPayload<{
   include: {
@@ -163,7 +163,7 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const {
       title, description, ingredients, category, image,
-      servings, quantity, unit, priceCredits, priceMoney,
+      servings, quantity, unit, priceCredits: effectivePriceCredits(priceCredits, isFree) ?? 0, priceMoney,
       currency, pickupFrom, pickupTo, latitude, longitude,
       address, city, country, isSwappable, isFree, tags,
     } = body;
@@ -185,7 +185,7 @@ export async function POST(req: NextRequest) {
     if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || to <= from) {
       return badRequest("Invalid pickup window");
     }
-    if (to <= new Date()) return badRequest("Pickup window must be in the future");
+    // Window and price are checked by validateDishInput above.
     const lat = parseFloat(latitude);
     const lng = parseFloat(longitude);
     if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {

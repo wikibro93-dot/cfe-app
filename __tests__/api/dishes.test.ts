@@ -152,7 +152,7 @@ describe("POST /api/dishes", () => {
     ["pickup in the past", { pickupFrom: new Date(Date.now() - 7200_000).toISOString(), pickupTo: new Date(Date.now() - 3600_000).toISOString() }],
     ["bad latitude", { latitude: 200 }],
     ["bad longitude", { longitude: 200 }],
-    ["negative credits", { priceCredits: -5 }],
+    ["negative credits", { priceCredits: -5 }],     ["credits over the 100 cap", { priceCredits: 999999 }],     ["zero credits for a paid dish", { priceCredits: 0 }],
     ["negative money", { priceMoney: -1 }],
     ["non-Cloudinary image", { image: "https://example.com/x.jpg" }],
     ["ingredients not an array", { ingredients: "rice" }],
@@ -194,7 +194,7 @@ describe("POST /api/dishes", () => {
     expect((await readBody(res)).message).toBe("A valid pickup location is required");
   });
 
-  it("creates a dish and bumps the cook's dish count", async () => {
+  it("stores price 0 for a free dish even when a stale price was supplied", async () => { const res = await createPost(makeReq("/api/dishes", { method: "POST", body: { ...validDish, isFree: true, priceCredits: 10 }, user: mockUser })); expect(res.status).toBe(201); expect(mockPrisma.dish.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ priceCredits: 0 }) })); }); it("creates a dish and bumps the cook's dish count", async () => {
     const res = await createPost(
       makeReq("/api/dishes", { method: "POST", body: validDish, user: mockUser })
     );
@@ -306,7 +306,7 @@ describe("PUT /api/dishes/[id]", () => {
     ["negative price", { priceCredits: -1 }],
     ["non-Cloudinary image", { image: "https://example.com/x.jpg" }],
     ["bad pickupFrom", { pickupFrom: "not-a-date" }],
-    ["bad pickupTo", { pickupTo: "not-a-date" }],
+    ["bad pickupTo", { pickupTo: "not-a-date" }], ["pickup window reversed", { pickupFrom: FUTURE_TO, pickupTo: FUTURE_FROM }], ["pickup window in the past", { pickupFrom: new Date(Date.now() - 7200_000).toISOString(), pickupTo: new Date(Date.now() - 3600_000).toISOString() }], ["credits over the 100 cap", { priceCredits: 999999, isFree: false }], ["zero credits for a paid dish", { priceCredits: 0, isFree: false }],
     ["too many ingredients", { ingredients: Array.from({ length: 51 }, (_, i) => `i${i}`) }],
   ])("rejects %s", async (_label, patch) => {
     mockPrisma.dish.findUnique.mockResolvedValue({ ...mockDish, cookId: "user-1" });
@@ -317,7 +317,7 @@ describe("PUT /api/dishes/[id]", () => {
     expect(res.status).toBe(400);
   });
 
-  it("updates the dish", async () => {
+  it("stores price 0 when an update marks the dish free", async () => { mockPrisma.dish.findUnique.mockResolvedValue({ ...mockDish, cookId: "user-1", pickupFrom: FUTURE_FROM, pickupTo: FUTURE_TO, priceCredits: 5, isFree: false }); const res = await onePut(makeReq("/api/dishes/dish-1", { method: "PUT", body: { isFree: true, priceCredits: 10 }, user: mockUser }), params); expect(res.status).toBe(200); expect(mockPrisma.dish.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ priceCredits: 0 }) })); }); it("updates the dish", async () => {
     mockPrisma.dish.findUnique.mockResolvedValue({ ...mockDish, cookId: "user-1" });
     const res = await onePut(
       makeReq("/api/dishes/dish-1", {

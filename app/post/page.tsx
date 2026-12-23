@@ -9,7 +9,7 @@ import { Input, Textarea } from "@/components/ui/Input";
 import { Header } from "@/components/layout/Header";
 import toast from "react-hot-toast";
 import { useQueryClient } from "@tanstack/react-query";
-import { uploadImage } from "@/lib/upload";
+import { uploadImage } from "@/lib/upload"; import { validateDishInput } from "@/lib/dish-validation";
 import dynamic from "next/dynamic";
 
 const LocationPicker = dynamic(
@@ -104,7 +104,7 @@ export default function PostPage() {
 
   const handleSubmit = async () => {
     if (!form.title.trim()) return toast.error("Add a dish title");
-    if (!form.pickupFrom || !form.pickupTo) return toast.error("Set pickup time");
+    if (!form.pickupFrom || !form.pickupTo) return toast.error("Set pickup time"); const dishError = validateDishInput({ pickupFrom: form.pickupFrom, pickupTo: form.pickupTo, priceCredits: form.isFree ? undefined : Number(form.priceCredits), isFree: form.isFree }); if (dishError) return toast.error(dishError);
     const hasValidLocation =
       location &&
       Number.isFinite(location.lat) &&

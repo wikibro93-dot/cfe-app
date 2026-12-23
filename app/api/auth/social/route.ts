@@ -6,7 +6,12 @@ import {
   verifyFirebaseIdToken,
   isFirebaseAdminConfigured,
 } from "@/lib/firebase-admin";
-import { badRequest, success, serverError, setAuthCookie } from "@/lib/middleware";
+import {
+  badRequest,
+  success,
+  serverError,
+  setAuthCookie,
+} from "@/lib/middleware";
 import { rateLimit } from "@/lib/ratelimit";
 
 const LANGUAGES = ["en", "ur", "de", "es"];
@@ -21,11 +26,22 @@ const LANGUAGES = ["en", "ur", "de", "es"];
  * rest of the app already uses. No password, no SMS code, no per-login
  * cost: social sign-in is free on Firebase's Spark plan.
  *
+ * Identity is the Firebase UID; the email is optional. A Facebook
+ * account with no email (Facebook only shares the email when the user
+ * grants that permission) signs in just like an account with one, and
+ * the user record keeps email null — no placeholder email is ever
+ * invented or stored. The email can be added later in the profile.
+ *
  * Account linking: a user is found by Firebase UID first; if that misses,
- * by their (provider-verified) email, so one person using Google and
- * Facebook ends up on a single account. The provider's name/photo are
- * only used when the account is created or linked — a name the user
- * later changes in their profile is never overwritten on sign-in.
+ * by their email — but only when the provider verified that email (the
+ * token's email_verified claim is true). An unverified email is never
+ * used to link or merge accounts: anyone could claim someone else's
+ * address otherwise. When the token carries an unverified email (or
+ * none), the user signs in by Firebase UID only and the stored email
+ * stays null until a verified email arrives on a later sign-in.
+ * The provider's name/photo are only used when the account is created
+ * or linked — a name the user later changes in their profile is never
+ * overwritten on sign-in.
  */
 export async function POST(req: NextRequest) {
   try {
@@ -50,25 +66,34 @@ export async function POST(req: NextRequest) {
     if (signInProvider !== "google.com" && signInProvider !== "facebook.com") {
       return badRequest("Unsupported sign-in provider");
     }
-    const authProvider = signInProvider === "google.com" ? "GOOGLE" : "FACEBOOK";
+    const authProvider =
+      signInProvider === "google.com" ? "GOOGLE" : "FACEBOOK";
 
     const email =
       typeof decoded.email === "string" ? decoded.email.toLowerCase() : null;
+    // Only a provider-verified email may identify or link an account.
+    // Anything else (no email, or email_verified false) is ignored for
+    // linking and never stored — see the doc comment above.
+    const verifiedEmail =
+      email && decoded.email_verified === true ? email : null;
     const name = typeof decoded.name === "string" ? decoded.name.trim() : "";
-    const picture = typeof decoded.picture === "string" ? decoded.picture : null;
+    const picture =
+      typeof decoded.picture === "string" ? decoded.picture : null;
 
     const lang = LANGUAGES.includes(language) ? language : "en";
     const curr =
-      typeof currency === "string" && /^[A-Z]{3}$/.test(currency) ? currency : "USD";
+      typeof currency === "string" && /^[A-Z]{3}$/.test(currency)
+        ? currency
+        : "USD";
 
     let user = await prisma.user.findUnique({
       where: { firebaseUid: decoded.uid },
     });
     let isNewUser = false;
-
-    if (!user && email) {
-      // Link by verified email: the same person on the other provider.
-      const byEmail = await prisma.user.findUnique({ where: { email } });
+    if (!user && verifiedEmail) {
+      const byEmail = await prisma.user.findUnique({
+        where: { email: verifiedEmail },
+      });
       if (byEmail) {
         user = await prisma.user.update({
           where: { id: byEmail.id },
@@ -76,26 +101,37 @@ export async function POST(req: NextRequest) {
             firebaseUid: decoded.uid,
             authProvider,
             isVerified: true,
+            emailVerified: true,
             ...(byEmail.name ? {} : name ? { name } : {}),
             ...(byEmail.avatar ? {} : picture ? { avatar: picture } : {}),
           },
         });
       }
     }
-
-    if (!user) {
-      if (!email) {
-        return badRequest("Your sign-in account has no email address");
+    // A verified email on the token also heals an existing UID account
+    // that still has no (or a different) email stored — e.g. a Facebook
+    // user who later grants email permission. Never overwrite an email
+    // another account already owns.
+    if (user && verifiedEmail && user.email !== verifiedEmail) {
+      const taken = await prisma.user.findUnique({
+        where: { email: verifiedEmail },
+      });
+      if (!taken) {
+        user = await prisma.user.update({
+          where: { id: user.id },
+          data: { email: verifiedEmail, emailVerified: true },
+        });
       }
+    }
+    if (!user) {
       if (!name || name.length > 100) {
         return badRequest("A name is required to create your account");
       }
-
-      // Create the user and the welcome-bonus ledger entry atomically.
-      user = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+      user = await prisma.$transaction(async (tx) => {
         const created = await tx.user.create({
           data: {
-            email,
+            email: verifiedEmail,
+            emailVerified: verifiedEmail !== null,
             firebaseUid: decoded.uid,
             authProvider,
             name,
@@ -103,10 +139,9 @@ export async function POST(req: NextRequest) {
             isVerified: true,
             language: lang,
             currency: curr,
-            credits: 10, // Welcome bonus
+            credits: 10,
           },
         });
-
         await tx.creditTransaction.create({
           data: {
             userId: created.id,
@@ -117,59 +152,54 @@ export async function POST(req: NextRequest) {
             balanceAfter: 10,
           },
         });
-
         return created;
       });
       isNewUser = true;
     } else if (language || currency) {
-      // Returning user: only refresh preferences if provided.
       user = await prisma.user.update({
         where: { id: user.id },
         data: {
-          ...(language && { language: lang }),
-          ...(currency && { currency: curr }),
+          ...(language ? { language: lang } : {}),
+          ...(currency ? { currency: curr } : {}),
         },
       });
     }
-
-    const unreadCount = await prisma.notification.count({
-      where: { userId: user.id, read: false },
+    const unreadCount = await prisma.message.count({
+      where: { receiverId: user.id, read: false },
     });
-
     const token = signToken({
       userId: user.id,
-      phone: user.phone ?? undefined,
+      phone: user.phone,
       role: user.role,
     });
-
-    // The token is set as an httpOnly cookie. It is deliberately NOT
-    // returned in the JSON body, so page JavaScript can never read it.
     const res = success({
       user: {
         id: user.id,
         name: user.name,
-        phone: user.phone,
         email: user.email,
+        avatar: user.avatar,
+        bio: user.bio,
+        phone: user.phone,
         role: user.role,
         credits: user.credits,
-        avatar: user.avatar,
-        latitude: user.latitude,
-        longitude: user.longitude,
-        city: user.city,
-        country: user.country,
         currency: user.currency,
         language: user.language,
+        isVerified: user.isVerified,
         isVerifiedCook: user.isVerifiedCook,
         badges: user.badges,
         totalSwaps: user.totalSwaps,
         totalDishes: user.totalDishes,
+        latitude: user.latitude,
+        longitude: user.longitude,
+        city: user.city,
+        country: user.country,
       },
       unreadCount,
       isNewUser,
     });
     return setAuthCookie(res, token);
-  } catch (error) {
-    console.error("Social sign-in error:", error);
-    return serverError();
+  } catch (err) {
+    console.error("social auth error", err);
+    return serverError("Could not sign in with this account. Please try again.");
   }
 }

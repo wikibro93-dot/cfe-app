@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/Button";
 import { Input, Textarea } from "@/components/ui/Input";
 import toast from "react-hot-toast";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { uploadImage } from "@/lib/upload";
+import { uploadImage } from "@/lib/upload"; import { validateDishInput } from "@/lib/dish-validation";
 
 const CATEGORIES = [
   { value: "MAIN_COURSE", label: "Main Course", emoji: "🍛" },
@@ -126,7 +126,7 @@ export default function EditDishPage() {
 
   const handleSubmit = async () => {
     if (!form.title.trim()) return toast.error("Add a dish title");
-    if (!form.pickupFrom || !form.pickupTo) return toast.error("Set pickup time");
+    if (!form.pickupFrom || !form.pickupTo) return toast.error("Set pickup time"); const dishError = validateDishInput({ pickupFrom: form.pickupFrom, pickupTo: form.pickupTo, priceCredits: form.isFree ? undefined : Number(form.priceCredits), isFree: form.isFree }); if (dishError) return toast.error(dishError);
 
     setLoading(true);
     try {

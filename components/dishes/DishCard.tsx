@@ -7,14 +7,14 @@ import { useAppStore } from "@/store/appStore";
 import { t } from "@/lib/i18n";
 import { distanceFromViewer, formatDistance, resolveViewerLocationWithFallback } from "@/lib/geo";
 import Link from "next/link";
-import Image from "next/image";
+import Image from "next/image"; import { firstDishImage } from "@/lib/dish-images";
 
 interface DishCardProps {
   dish: {
     id: string;
     title: string;
     description?: string;
-    image?: string;
+    image?: string; images?: string[];
     category: string;
     servings: number;
     priceCredits: number;
@@ -74,16 +74,16 @@ export function DishCard({ dish }: DishCardProps) {
   const viewerLocation = resolveViewerLocationWithFallback(userLocation, user).point;
   const distance = distanceFromViewer(viewerLocation, dish.latitude, dish.longitude);
 
-  const isHot = dish._count && dish._count.swaps >= 2;
+  const firstImage = firstDishImage(dish); const isHot = dish._count && dish._count.swaps >= 2;
 
   return (
     <Link href={`/dish/${dish.id}`} className="block group">
       <div className="bg-white rounded-2xl overflow-hidden shadow-sm hover:shadow-md transition-all duration-300 border border-stone-100 group-hover:-translate-y-0.5">
         {/* Image */}
         <div className="relative h-44 bg-gradient-to-br from-green-50 to-emerald-100 overflow-hidden">
-          {dish.image && !imageError ? (
+          {firstImage && !imageError ? (
             <Image
-              src={dish.image}
+              src={firstImage}
               alt={dish.title}
               fill
               className="object-cover group-hover:scale-105 transition-transform duration-500"

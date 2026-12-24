@@ -1,6 +1,9 @@
 import {
   addressGeocodeCandidates,
   geocodeAddress,
+  isInPakistan,
+  isPakistanMapboxFeature,
+  PAKISTAN_BOUNDS,
   reverseGeocodeAddress,
   requestLiveLocation,
   LIVE_LOCATION_ERROR_MESSAGE,
@@ -106,6 +109,46 @@ describe("geocodeAddress", () => {
     global.fetch = fetchMock as unknown as typeof fetch;
     await expect(geocodeAddress("Gulberg III, Lahore")).resolves.toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("Pakistan geocode bias (launch fix, 24 Dec 2026)", () => {
+  const originalFetch = global.fetch;
+  afterEach(() => {
+    global.fetch = originalFetch;
+  });
+  it("treats Lahore as inside Pakistan and Tebessa, Algeria / Girard, Ohio as outside", () => {
+    expect(isInPakistan({ lat: 31.50963, lng: 74.34405 })).toBe(true);
+    expect(isInPakistan({ lat: 35.4005, lng: 8.1266 })).toBe(false);
+    expect(isInPakistan({ lat: 41.13, lng: -80.7 })).toBe(false);
+  });
+  it("recognises a Pakistan Mapbox feature by country context or place name", () => {
+    expect(isPakistanMapboxFeature({ context: [{ short_code: "pk" }], place_name: "Gulberg III, Lahore" })).toBe(true);
+    expect(isPakistanMapboxFeature({ context: [{ short_code: "dz" }], place_name: "Tebessa, Algeria" })).toBe(false);
+    expect(isPakistanMapboxFeature({ place_name: "Liberty Market, Lahore, Pakistan" })).toBe(true);
+  });
+  it("biases Mapbox requests to Pakistan and skips a non-Pakistan first feature", async () => {
+    process.env.NEXT_PUBLIC_MAPBOX_TOKEN = "test-token";
+    const calls: string[] = [];
+    global.fetch = jest.fn(async (url: string) => {
+      calls.push(url);
+      return { ok: true, json: async () => ({ features: [
+        { center: [8.1266, 35.4005], place_name: "Tebessa, Algeria", context: [{ short_code: "dz" }] },
+        { center: [74.34405, 31.50963], place_name: "Gulberg III, Lahore, Pakistan", context: [{ short_code: "pk" }] },
+      ] }) } as unknown as Response;
+    }) as unknown as typeof fetch;
+    const result = await geocodeAddress("House 12, Street 1, Gulberg III, Lahore");
+    expect(result?.latitude).toBeCloseTo(31.50963, 4);
+    expect(result?.longitude).toBeCloseTo(74.34405, 4);
+    expect(calls[0]).toContain("country=pk");
+    expect(calls[0]).toContain("proximity=74.3587,31.5204");
+    expect(calls[0]).toContain("bbox=60.9,23.7,77.85,37.1");
+    expect(calls[0]).toContain("limit=5");
+  });
+  it("returns null when every Mapbox feature is outside Pakistan", async () => {
+    process.env.NEXT_PUBLIC_MAPBOX_TOKEN = "test-token";
+    global.fetch = jest.fn(async () => ({ ok: true, json: async () => ({ features: [{ center: [8.1266, 35.4005], place_name: "Tebessa, Algeria", context: [{ short_code: "dz" }] }] }) } as unknown as Response)) as unknown as typeof fetch;
+    await expect(geocodeAddress("Gulberg III, Lahore")).toBeNull();
   });
 });
 

@@ -424,6 +424,7 @@ export function DishMap({
       <p className="text-xs text-stone-400 font-medium">No dishes on map</p>
           </div>
         </div>
+      )}
     </div>
   );
 }

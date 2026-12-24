@@ -54,7 +54,7 @@ export default function SwapsPage() {
       if (!res.ok) throw new Error(data.message);
       toast.success(data.message);
       queryClient.invalidateQueries({ queryKey: ["swaps"] });
-      
+
       // Update credits after actions that affect credits
       if (action === "pickup" || action === "cancel") {
         // Fetch updated user data to get new credit balance
@@ -121,6 +121,7 @@ export default function SwapsPage() {
 
               return (
                 <div key={swap.id} className="bg-white rounded-2xl border border-stone-100 overflow-hidden">
+                  <Link href={`/swaps/${swap.id}`} className="block hover:bg-stone-50 transition-colors">
                   <div className="p-4">
                     <div className="flex items-start gap-3">
                       {/* Dish image/emoji */}
@@ -153,6 +154,7 @@ export default function SwapsPage() {
                       </div>
                     </div>
                   </div>
+                  </Link>
 
                   {/* Action buttons */}
                   <div className="border-t border-stone-50 px-4 py-3 flex gap-2">

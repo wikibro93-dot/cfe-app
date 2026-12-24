@@ -49,7 +49,6 @@ export default function SwapDetailsPage() {
   const handleAction = async (action: string, data?: any) => {
     if (!swap) return;
     setLoadingAction(action);
-
     try {
       const res = await fetch(`/api/swaps/${swapId}`, {
         method: "PATCH",
@@ -62,7 +61,6 @@ export default function SwapDetailsPage() {
 
       const result = await res.json();
       if (!res.ok) throw new Error(result.message || "Action failed");
-
       toast.success(result.message || "Action completed successfully");
       // P3(c): router.refresh() alone does not invalidate the react-query
       // cache this page reads from, so after a pickup the badge stayed
@@ -149,7 +147,6 @@ export default function SwapDetailsPage() {
   return (
     <div>
       <Header title="Swap Details" />
-
       <div className="px-4 py-6 space-y-6">
         {/* Status Badge */}
         <div className={`inline-flex items-center gap-2 px-4 py-2 rounded-full ${statusBadge.color}`}>
@@ -268,6 +265,29 @@ export default function SwapDetailsPage() {
             </div>
           )}
         </div>
+
+        {/* Rating (given by the buyer after pickup) */}
+        {swap.rating && (
+          <div className="bg-white rounded-2xl border border-amber-100 p-4">
+            <h4 className="font-bold text-stone-800 mb-2">Rating</h4>
+            <div className="flex items-center gap-1" aria-label={`Rated ${swap.rating.rating} out of 5 stars`}>
+              {[1, 2, 3, 4, 5].map((i) => (
+                <Star
+                  key={i}
+                  size={20}
+                  className={i <= swap.rating.rating ? "fill-amber-400 text-amber-400" : "text-stone-300"}
+                />
+              ))}
+              <span className="ml-2 text-sm font-bold text-stone-800">{swap.rating.rating}/5</span>
+            </div>
+            {swap.rating.comment && (
+              <p className="mt-2 text-sm text-stone-600">&quot;{swap.rating.comment}&quot;</p>
+            )}
+            <p className="mt-1 text-xs text-stone-400">
+              Rated by {swap.rating.raterId === swap.buyer.id ? swap.buyer.name : swap.cook.name}
+            </p>
+          </div>
+        )}
 
         {/* Actions */}
         <div className="space-y-3">

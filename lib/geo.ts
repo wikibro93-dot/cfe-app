@@ -49,21 +49,36 @@ export async function reverseGeocode(lat: number, lon: number): Promise<{ city: 
 }
 
 /**
+ * Mapbox access token for address geocoding and reverse-geocoding.
+ * Read from the NEXT_PUBLIC_MAPBOX_TOKEN env var. When it is not set
+ * (or a Mapbox call fails), the address lookup returns null and the map
+ * falls back to a manual tap — posting is never blocked.
+ */
+function getMapboxToken(): string | null {
+  const token = process.env.NEXT_PUBLIC_MAPBOX_TOKEN;
+  return token && token.trim() ? token.trim() : null;
+}
+
+const MAPBOX_GEOCODING_BASE =
+  "https://api.mapbox.com/geocoding/v5/mapbox.places";
+
+/**
  * Reverse-geocode a point to a human-readable address line, for filling the
- * address field after a live-location or map-tap pick. Returns null when the
+ * address field after a live-location or map-tap pick. Uses the Mapbox
+ * Geocoding API. Returns null when the Mapbox token is not set or the
  * lookup fails so the caller's typed address is never clobbered.
  */
 export async function reverseGeocodeAddress(lat: number, lon: number): Promise<string | null> {
+  const token = getMapboxToken();
+  if (!token) return null;
   try {
     const res = await fetch(
-      `https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lon}&format=jsonv2`,
-      { headers: { "User-Agent": "CommunityFoodExchange/1.0" } }
+      `${MAPBOX_GEOCODING_BASE}/${lon},${lat}.json?access_token=${encodeURIComponent(token)}&limit=1`
     );
     if (!res.ok) return null;
     const data = await res.json();
-    return typeof data.display_name === "string" && data.display_name.trim()
-      ? data.display_name
-      : null;
+    const first = Array.isArray(data?.features) ? data.features[0] : undefined;
+    return typeof first?.place_name === "string" ? first.place_name : null;
   } catch {
     return null;
   }
@@ -170,23 +185,29 @@ export function addressGeocodeCandidates(address: string): string[] {
 export async function geocodeAddress(
   address: string
 ): Promise<{ latitude: number; longitude: number; displayName?: string; matchedQuery?: string } | null> {
+  const token = getMapboxToken();
+  if (!token) return null;
   const candidates = addressGeocodeCandidates(address);
   for (const query of candidates) {
     try {
       const res = await fetch(
-        `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(query)}&format=json&limit=1`,
-        { headers: { "User-Agent": "CommunityFoodExchange/1.0" } }
+        `${MAPBOX_GEOCODING_BASE}/${encodeURIComponent(query)}.json?access_token=${encodeURIComponent(token)}&limit=1`
       );
       if (!res.ok) continue;
       const data = await res.json();
-      if (Array.isArray(data) && data.length > 0) {
-        return {
-          latitude: parseFloat(data[0].lat),
-          longitude: parseFloat(data[0].lon),
-          displayName: typeof data[0].display_name === "string" ? data[0].display_name : undefined,
-          matchedQuery: query,
-        };
-      }
+      const first = Array.isArray(data?.features) ? data.features[0] : undefined;
+      if (!first) continue;
+      const center = first.center;
+      if (!Array.isArray(center) || center.length < 2) continue;
+      const longitude = Number(center[0]);
+      const latitude = Number(center[1]);
+      if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) continue;
+      return {
+        latitude,
+        longitude,
+        displayName: typeof first.place_name === "string" ? first.place_name : undefined,
+        matchedQuery: query,
+      };
     } catch {
       // Try the next (shorter) candidate.
     }

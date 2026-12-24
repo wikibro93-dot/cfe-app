@@ -52,7 +52,7 @@ export default function PostPage() {
     tags: [] as string[],
   });
   const [image, setImage] = useState<string | null>(null);
-  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [imageFile, setImageFile] = useState<File | null>(null); const [extraPreviews, setExtraPreviews] = useState<(string | null)[]>([null, null, null]); const [extraFiles, setExtraFiles] = useState<(File | null)[]>([null, null, null]); const extraFileRefs = useRef<(HTMLInputElement | null)[]>([]);
   const [ingredientInput, setIngredientInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [location, setLocation] = useState<{ lat: number; lng: number } | null>(userLocation);
@@ -73,7 +73,7 @@ export default function PostPage() {
     reader.readAsDataURL(file);
   };
 
-  const addIngredient = () => {
+  const handleExtraImageChange = (index: number) => (e: React.ChangeEvent<HTMLInputElement>) => { const file = e.target.files?.[0]; if (!file) return; setExtraFiles((prev) => prev.map((f, i) => (i === index ? file : f))); const reader = new FileReader(); reader.onload = (ev) => setExtraPreviews((prev) => prev.map((p, i) => (i === index ? (ev.target?.result as string) : p))); reader.readAsDataURL(file); }; const addIngredient = () => {
     const val = ingredientInput.trim();
     if (val && !form.ingredients.includes(val)) {
       setForm((f) => ({ ...f, ingredients: [...f.ingredients, val] }));
@@ -104,7 +104,7 @@ export default function PostPage() {
       );
     }
 
-    setLoading(true);
+    if (!image && !imageFile) return toast.error("Add photo 1 (required) of your dish"); setLoading(true);
     try {
       let imageUrl: string | null = null;
       if (imageFile) {
@@ -117,13 +117,13 @@ export default function PostPage() {
         }
       }
 
-      const res = await fetch("/api/dishes", {
+      const extraUploaded: string[] = []; for (let i = 0; i < extraFiles.length; i++) { const f = extraFiles[i]; if (!f) continue; try { extraUploaded.push(await uploadImage(f)); } catch (err: any) { toast.error(err.message || "Image upload failed"); return; } } const uploadedImages = imageUrl ? [imageUrl, ...extraUploaded] : extraUploaded; const res = await fetch("/api/dishes", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "same-origin",
         body: JSON.stringify({
           ...form,
-          image: imageUrl,
+          image: imageUrl, images: uploadedImages,
           latitude: location.lat,
           longitude: location.lng,
           address: form.address,
@@ -162,14 +162,14 @@ export default function PostPage() {
           ) : (
             <div className="text-center">
               <Camera size={32} className="text-green-400 mx-auto mb-2" />
-              <p className="text-sm font-semibold text-green-600">Add a photo</p>
+              <p className="text-sm font-semibold text-green-600">Add photo 1 (required)</p>
               <p className="text-xs text-stone-400 mt-1">Tap to upload</p>
             </div>
           )}
           <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={handleImageChange} />
         </div>
 
-        {/* Title */}
+        <div className="grid grid-cols-3 gap-2">{[0, 1, 2].map((idx) => (<div key={idx} onClick={() => extraFileRefs.current[idx]?.click()} className="relative h-24 bg-stone-100 rounded-xl border-2 border-dashed border-stone-300 flex items-center justify-center cursor-pointer overflow-hidden">{extraPreviews[idx] ? (<><img src={extraPreviews[idx] || ""} alt={`Extra photo ${idx + 2}`} className="w-full h-full object-cover" /><button type="button" onClick={(e) => { e.stopPropagation(); setExtraPreviews((prev) => prev.map((p, i) => (i === idx ? null : p))); setExtraFiles((prev) => prev.map((f, i) => (i === idx ? null : f))); }} className="absolute top-1 right-1 bg-black/50 text-white rounded-full p-1"><X size={14} /></button></>) : (<div className="text-center px-1"><Camera size={20} className="mx-auto text-stone-400" /><p className="text-xs text-stone-500 mt-1">Photo {idx + 2} (optional)</p></div>)}<input ref={(el) => { extraFileRefs.current[idx] = el; }} type="file" accept="image/*" className="hidden" onChange={handleExtraImageChange(idx)} /></div>))}</div> {/* Title */}
         <Input
           label="Dish Name *"
           placeholder="e.g. Mum&apos;s Biryani, Homemade Pasta..."

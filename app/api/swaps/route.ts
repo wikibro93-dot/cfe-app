@@ -37,7 +37,8 @@ export async function GET(req: NextRequest) {
               priceCredits: true, city: true,
             },
           },
-          buyer: { select: { id: true, name: true, avatar: true } },
+          offeredDish: { select: { id: true, title: true, image: true } },
+        buyer: { select: { id: true, name: true, avatar: true } },
           cook: { select: { id: true, name: true, avatar: true } },
           rating: true,
         },
@@ -63,7 +64,7 @@ export async function POST(req: NextRequest) {
     const user = await getAuthUser(req);
     if (!user) return unauthorized();
 
-    const { dishId, type, message } = await req.json();
+    const { dishId, type, message, offeredDishId } = await req.json();
 
     if (!dishId || typeof dishId !== "string" || !type) {
       return badRequest("Dish ID and swap type are required");
@@ -108,6 +109,18 @@ export async function POST(req: NextRequest) {
 
     if (type === "DIRECT" && !dish.isSwappable) {
       return badRequest("This dish is not available for direct swap");
+    }
+    // A direct swap must offer one of the requester's own dishes in return.
+    let offeredDishIdForSwap: string | null = null;
+    if (type === "DIRECT") {
+      if (!offeredDishId) return badRequest("Choose one of your dishes to offer in return for a direct swap");
+      const offeredDish = await prisma.dish.findUnique({ where: { id: offeredDishId } });
+      if (!offeredDish) return badRequest("The dish you offered could not be found");
+      if (offeredDish.cookId !== user.id) return badRequest("You can only offer one of your own dishes in a direct swap");
+      if (offeredDish.id === dishId) return badRequest("You cannot offer the same dish you are requesting");
+      if (offeredDish.status !== "AVAILABLE") return badRequest("The dish you offered is no longer available");
+      if (!offeredDish.isSwappable) return badRequest("The dish you offered is not available for direct swap");
+      offeredDishIdForSwap = offeredDish.id;
     }
     if (type === "FREE" && !dish.isFree) {
       return badRequest("This dish is not free");
@@ -164,6 +177,7 @@ export async function POST(req: NextRequest) {
         return tx.swap.create({
           data: {
             dishId,
+          offeredDishId: offeredDishIdForSwap,
             buyerId: user.id,
             cookId: dish.cookId,
             type,
@@ -173,7 +187,8 @@ export async function POST(req: NextRequest) {
           },
           include: {
             dish: { select: { id: true, title: true, image: true } },
-            buyer: { select: { id: true, name: true, avatar: true } },
+            offeredDish: { select: { id: true, title: true, image: true } },
+        buyer: { select: { id: true, name: true, avatar: true } },
             cook: { select: { id: true, name: true, avatar: true } },
           },
         });

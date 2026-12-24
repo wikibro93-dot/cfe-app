@@ -40,7 +40,7 @@ export async function reverseGeocode(lat: number, lon: number): Promise<{ city: 
     );
     const data = await res.json();
     return {
-      city: data.address?.city || data.address?.town || data.address?.village || "Unknown",
+      city: data.address?.city || data.address?.municipality || data.address?.town || data.address?.village || data.address?.city_district || data.address?.suburb || data.address?.county || data.address?.state_district || data.address?.state || "Unknown",
       country: data.address?.country || "Unknown",
     };
   } catch {
@@ -73,11 +73,12 @@ export async function reverseGeocodeAddress(lat: number, lon: number): Promise<s
   if (!token) return null;
   try {
     const res = await fetch(
-      `${MAPBOX_GEOCODING_BASE}/${lon},${lat}.json?access_token=${encodeURIComponent(token)}&limit=1`
+      `${MAPBOX_GEOCODING_BASE}/${lon},${lat}.json?access_token=${encodeURIComponent(token)}&country=pk&proximity=74.3587,31.5204&bbox=60.9,23.7,77.85,37.1&limit=5`
     );
     if (!res.ok) return null;
     const data = await res.json();
-    const first = Array.isArray(data?.features) ? data.features[0] : undefined;
+    const features = Array.isArray(data?.features) ? data.features : [];
+      const first = features.find((feature) => isPakistanMapboxFeature(feature) && isInPakistan({ lat: Number(feature?.center?.[1]), lng: Number(feature?.center?.[0]) })) ?? features.find((feature) => isInPakistan({ lat: Number(feature?.center?.[1]), lng: Number(feature?.center?.[0]) }));
     return typeof first?.place_name === "string" ? first.place_name : null;
   } catch {
     return null;
@@ -191,11 +192,12 @@ export async function geocodeAddress(
   for (const query of candidates) {
     try {
       const res = await fetch(
-        `${MAPBOX_GEOCODING_BASE}/${encodeURIComponent(query)}.json?access_token=${encodeURIComponent(token)}&limit=1`
+        `${MAPBOX_GEOCODING_BASE}/${encodeURIComponent(query)}.json?access_token=${encodeURIComponent(token)}&country=pk&proximity=74.3587,31.5204&bbox=60.9,23.7,77.85,37.1&limit=5`
       );
       if (!res.ok) continue;
       const data = await res.json();
-      const first = Array.isArray(data?.features) ? data.features[0] : undefined;
+      const features = Array.isArray(data?.features) ? data.features : [];
+      const first = features.find((feature) => isPakistanMapboxFeature(feature) && isInPakistan({ lat: Number(feature?.center?.[1]), lng: Number(feature?.center?.[0]) })) ?? features.find((feature) => isInPakistan({ lat: Number(feature?.center?.[1]), lng: Number(feature?.center?.[0]) }));
       if (!first) continue;
       const center = first.center;
       if (!Array.isArray(center) || center.length < 2) continue;
@@ -255,6 +257,11 @@ export function requestLiveLocation(timeoutMs = 10000): Promise<{ latitude: numb
  */
 
 export const LAHORE_FALLBACK: GeoPoint = { lat: 31.5204, lng: 74.3587 };
+export const PAKISTAN_BOUNDS = { minLat: 23.7, maxLat: 37.1, minLng: 60.9, maxLng: 77.85 };
+
+// Pakistan-only geocoding (launch fix, 24 Dec 2026): Mapbox previously returned the first global match, so a Lahore address could resolve to Tebessa, Algeria or Girard, Ohio. Address geocoding is now biased to Pakistan and results outside Pakistan are rejected, never silently accepted.
+export function isInPakistan(point: GeoPoint): boolean { return point.lat >= PAKISTAN_BOUNDS.minLat && point.lat <= PAKISTAN_BOUNDS.maxLat && point.lng >= PAKISTAN_BOUNDS.minLng && point.lng <= PAKISTAN_BOUNDS.maxLng; }
+export function isPakistanMapboxFeature(feature: { context?: Array<{ short_code?: string }>; place_name?: string }): boolean { const contexts = feature.context ?? []; if (contexts.some((c) => c.short_code === "pk")) return true; if (feature.place_name?.includes("Pakistan")) return true; return false; }
 
 export const CITY_CENTERS: Record<string, GeoPoint> = {
   lahore: { lat: 31.5204, lng: 74.3587 },

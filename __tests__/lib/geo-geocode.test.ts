@@ -148,7 +148,7 @@ describe("Pakistan geocode bias (launch fix, 24 Dec 2026)", () => {
   it("returns null when every Mapbox feature is outside Pakistan", async () => {
     process.env.NEXT_PUBLIC_MAPBOX_TOKEN = "test-token";
     global.fetch = jest.fn(async () => ({ ok: true, json: async () => ({ features: [{ center: [8.1266, 35.4005], place_name: "Tebessa, Algeria", context: [{ short_code: "dz" }] }] }) } as unknown as Response)) as unknown as typeof fetch;
-    await expect(geocodeAddress("Gulberg III, Lahore")).toBeNull();
+    expect(await geocodeAddress("Gulberg III, Lahore")).toBeNull();
   });
 });
 
@@ -174,7 +174,7 @@ describe("reverseGeocodeAddress", () => {
     global.fetch = jest.fn(async () => ({
       ok: true,
       json: async () => ({
-        features: [{ place_name: "Main Boulevard Gulberg, Gulberg III, Lahore" }],
+        features: [{ center: [74.3491, 31.51676], place_name: "Main Boulevard Gulberg, Gulberg III, Lahore", context: [{ short_code: "pk" }] }],
       }),
     })) as unknown as typeof fetch;
     await expect(reverseGeocodeAddress(31.51676, 74.3491)).resolves.toBe(

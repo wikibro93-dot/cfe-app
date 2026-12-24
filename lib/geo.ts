@@ -288,7 +288,10 @@ export function resolveViewerLocationWithFallback(
   if (cityKey && CITY_CENTERS[cityKey]) {
     return { point: CITY_CENTERS[cityKey], source: "city" };
   }
-// Dish place from the pin (launch fix, 24 Dec 2026): the post/edit forms
+return { point: LAHORE_FALLBACK, source: "fallback" };
+}
+
+  // Dish place from the pin (launch fix, 24 Dec 2026): the post/edit forms
 // send the cook's profile city/country (or "Unknown" when the profile has
 // none), so dishes stored "Unknown, Unknown". The pin itself is the truth:
 // reverse-geocode it when the client did not send a real place.
@@ -310,5 +313,3 @@ export async function resolveDishPlace(input: {
   };
 }
 
-  return { point: LAHORE_FALLBACK, source: "fallback" };
-}

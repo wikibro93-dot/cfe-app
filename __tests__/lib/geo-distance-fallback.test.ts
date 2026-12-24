@@ -1,0 +1,36 @@
+import { resolveViewerLocationWithFallback, LAHORE_FALLBACK } from "@/lib/geo";
+
+describe("resolveViewerLocationWithFallback", () => {
+  it("prefers the granted device location", () => {
+    expect(
+      resolveViewerLocationWithFallback({ lat: 31.5, lng: 74.3 }, { city: "Lahore" })
+    ).toEqual({ point: { lat: 31.5, lng: 74.3 }, source: "device" });
+  });
+
+  it("falls back to saved profile coordinates", () => {
+    expect(
+      resolveViewerLocationWithFallback(null, {
+        latitude: 33.7,
+        longitude: 73.06,
+        city: "Islamabad",
+      })
+    ).toEqual({ point: { lat: 33.7, lng: 73.06 }, source: "profile" });
+  });
+
+  it("falls back to the centre of the viewer's saved city", () => {
+    const result = resolveViewerLocationWithFallback(null, { city: "Lahore" });
+    expect(result.source).toBe("city");
+    expect(result.point).toEqual({ lat: 31.5204, lng: 74.3587 });
+  });
+
+  it("falls back to Lahore city centre when nothing else is available", () => {
+    expect(resolveViewerLocationWithFallback(null, null)).toEqual({
+      point: LAHORE_FALLBACK,
+      source: "fallback",
+    });
+    expect(resolveViewerLocationWithFallback(undefined, { city: "Unknown City" })).toEqual({
+      point: LAHORE_FALLBACK,
+      source: "fallback",
+    });
+  });
+});

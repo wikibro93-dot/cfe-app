@@ -218,3 +218,47 @@ export function requestLiveLocation(timeoutMs = 10000): Promise<{ latitude: numb
     );
   });
 }
+
+/**
+ * Fallback viewer location (distance fix, issue C).
+ *
+ * Feed cards and the dish page show "X km away" from the viewer, but
+ * resolveViewerLocation() returns null when the viewer has neither a
+ * granted device location nor saved profile coordinates — which is the
+ * normal case, so the distance almost never rendered (it appeared only on
+ * the rare load where a device location was still stored). This resolver
+ * always returns a point: the device location first, then the saved
+ * profile coordinates, then the centre of the viewer's saved city, and
+ * finally Lahore city centre. Distances from a city/fallback point are
+ * approximate (from the viewer's area), never the viewer's exact position.
+ */
+
+export const LAHORE_FALLBACK: GeoPoint = { lat: 31.5204, lng: 74.3587 };
+
+export const CITY_CENTERS: Record<string, GeoPoint> = {
+  lahore: { lat: 31.5204, lng: 74.3587 },
+  islamabad: { lat: 33.6938, lng: 73.0652 },
+  karachi: { lat: 24.8607, lng: 67.0011 },
+  rawalpindi: { lat: 33.5651, lng: 73.0169 },
+  faisalabad: { lat: 31.4504, lng: 73.135 },
+  multan: { lat: 30.1575, lng: 71.5249 },
+};
+
+export type ViewerLocationResult = {
+  point: GeoPoint;
+  source: "device" | "profile" | "city" | "fallback";
+};
+
+export function resolveViewerLocationWithFallback(
+  userLocation: GeoPoint | null | undefined,
+  user?: (SavedArea & { city?: string | null }) | null
+): ViewerLocationResult {
+  if (userLocation) return { point: userLocation, source: "device" };
+  const resolved = resolveViewerLocation(userLocation, user);
+  if (resolved) return { point: resolved, source: "profile" };
+  const cityKey = user?.city?.trim().toLowerCase();
+  if (cityKey && CITY_CENTERS[cityKey]) {
+    return { point: CITY_CENTERS[cityKey], source: "city" };
+  }
+  return { point: LAHORE_FALLBACK, source: "fallback" };
+}

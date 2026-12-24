@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { getAuthUser, unauthorized, success, serverError, badRequest } from "@/lib/middleware";
 import { prisma } from "@/lib/db";
+import { getCookRatingStats } from "@/lib/ratings";
 
 const LANGUAGES = ["en", "ur", "de", "es"];
 
@@ -10,6 +11,9 @@ export async function GET(req: NextRequest) {
     if (!user) return unauthorized();
 
     // Get unread notification count
+    // Cook rating stats (average stars + count of ratings received)
+    const ratingStats = await getCookRatingStats(user.id);
+
     const unreadCount = await prisma.notification.count({
       where: { userId: user.id, read: false },
     });
@@ -37,6 +41,8 @@ export async function GET(req: NextRequest) {
       totalDishes: user.totalDishes,
       createdAt: user.createdAt,
       unreadCount,
+      ratingAverage: ratingStats.ratingAverage,
+      ratingCount: ratingStats.ratingCount,
     });
   } catch (error) {
     console.error("Get me error:", error);

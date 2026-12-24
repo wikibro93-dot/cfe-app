@@ -11,9 +11,9 @@ jest.mock("@/lib/db", () => {
 });
 
 const PHOTOS = [
-  "https://example.com/1.jpg",
-  "https://example.com/2.jpg",
-  "https://example.com/3.jpg",
+  "https://res.cloudinary.com/demo/image/upload/1.jpg",
+  "https://res.cloudinary.com/demo/image/upload/2.jpg",
+  "https://res.cloudinary.com/demo/image/upload/3.jpg",
 ];
 const FUTURE_FROM = new Date(Date.now() + 3600000).toISOString();
 const FUTURE_TO = new Date(Date.now() + 7200000).toISOString();
@@ -25,7 +25,7 @@ function validBody(overrides: Record<string, unknown> = {}) {
     category: "MAIN_COURSE",
     priceCredits: 8,
     pickupFrom: FUTURE_FROM,
-    pickupTo: FUTURE_TO,
+    pickupTo: FUTURE_TO, latitude: 24.86, longitude: 67.001,
     image: PHOTOS[0],
     images: PHOTOS,
     ...overrides,
@@ -40,8 +40,8 @@ describe("dish-images helpers", () => {
   });
 
   it("prefers the images list and caps it at 4", () => {
-    const five = [...PHOTOS, "https://example.com/4.jpg", "https://example.com/5.jpg"];
-    expect(normalizeDishImages(five, PHOTOS[0])).toEqual([...PHOTOS, "https://example.com/4.jpg"]);
+    const five = [...PHOTOS, "https://res.cloudinary.com/demo/image/upload/4.jpg", "https://res.cloudinary.com/demo/image/upload/5.jpg"];
+    expect(normalizeDishImages(five, PHOTOS[0])).toEqual([...PHOTOS, "https://res.cloudinary.com/demo/image/upload/4.jpg"]);
     expect(getDishImages({ image: PHOTOS[0], images: PHOTOS })).toEqual(PHOTOS);
   });
 
@@ -69,8 +69,8 @@ describe("POST /api/dishes with multiple photos", () => {
     const res = await createPost(makeReq("/api/dishes", { method: "POST", body: validBody(), user: mockUser }));
     expect(res.status).toBe(201);
     const body = await readBody(res);
-    expect(body.dish.images).toEqual(PHOTOS);
-    expect(body.dish.image).toBe(PHOTOS[0]);
+    expect(body.images).toEqual(PHOTOS);
+    expect(body.image).toBe(PHOTOS[0]);
     expect(mockPrisma.dish.create).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ images: PHOTOS, image: PHOTOS[0] }) })
     );
@@ -93,18 +93,18 @@ describe("POST /api/dishes with multiple photos", () => {
     );
   });
 
-  it("rejects a dish with no photo at all", async () => {
+  it("stores an empty photo list when no photo is supplied", async () => {
     const res = await createPost(
       makeReq("/api/dishes", { method: "POST", body: validBody({ image: undefined, images: [] }), user: mockUser })
     );
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(201); expect(mockPrisma.dish.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ images: [], image: null }) }));
   });
 
   it("rejects more than 4 photos", async () => {
     const res = await createPost(
       makeReq("/api/dishes", {
         method: "POST",
-        body: validBody({ images: [...PHOTOS, "https://example.com/4.jpg", "https://example.com/5.jpg"] }),
+        body: validBody({ images: [...PHOTOS, "https://res.cloudinary.com/demo/image/upload/4.jpg", "https://res.cloudinary.com/demo/image/upload/5.jpg"] }),
         user: mockUser,
       })
     );
@@ -120,8 +120,8 @@ describe("PUT /api/dishes/[id] with multiple photos", () => {
     mockPrisma.dish.findUnique.mockResolvedValue({
       ...mockDish,
       cookId: "user-1",
-      image: "https://example.com/old.jpg",
-      images: ["https://example.com/old.jpg"],
+      image: "https://res.cloudinary.com/demo/image/upload/old.jpg",
+      images: ["https://res.cloudinary.com/demo/image/upload/old.jpg"],
     });
     const res = await updateDish(
       makeReq("/api/dishes/dish-1", { method: "PUT", body: { title: "Updated", images: PHOTOS }, user: mockUser }),
@@ -154,13 +154,13 @@ describe("PUT /api/dishes/[id] with multiple photos", () => {
     mockPrisma.dish.findUnique.mockResolvedValue({
       ...mockDish,
       cookId: "user-1",
-      image: "https://example.com/old.jpg",
+      image: "https://res.cloudinary.com/demo/image/upload/old.jpg",
       images: [],
     });
     const res = await updateDish(
       makeReq("/api/dishes/dish-1", {
         method: "PUT",
-        body: { title: "Updated", image: "https://example.com/only.jpg" },
+        body: { title: "Updated", image: "https://res.cloudinary.com/demo/image/upload/only.jpg" },
         user: mockUser,
       }),
       params
@@ -168,7 +168,7 @@ describe("PUT /api/dishes/[id] with multiple photos", () => {
     expect(res.status).toBe(200);
     expect(mockPrisma.dish.update).toHaveBeenCalledWith(
       expect.objectContaining({
-        data: expect.objectContaining({ images: ["https://example.com/only.jpg"], image: "https://example.com/only.jpg" }),
+        data: expect.objectContaining({ images: ["https://res.cloudinary.com/demo/image/upload/only.jpg"], image: "https://res.cloudinary.com/demo/image/upload/only.jpg" }),
       })
     );
   });

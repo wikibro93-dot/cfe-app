@@ -44,10 +44,10 @@ describe("geocodeAddress", () => {
 
   it("retries with a shorter suffix when the full address does not resolve", async () => {
     const fetchMock = jest.fn(async (url: string) => {
-      if (url.includes(encodeURIComponent("TEST - Street 1, Gulberg III, Lahore"))) {
-        return { ok: true, json: async () => [] } as Response;
-      }
-      if (url.includes(encodeURIComponent("Gulberg III, Lahore"))) {
+      // Match the exact `q` query param: a substring match would also match
+      // the longer candidates that contain "Gulberg III, Lahore".
+      const q = new URL(url).searchParams.get("q");
+      if (q === "Gulberg III, Lahore") {
         return {
           ok: true,
           json: async () => [
@@ -66,7 +66,7 @@ describe("geocodeAddress", () => {
       displayName: "Gulberg III, Lahore",
       matchedQuery: "Gulberg III, Lahore",
     });
-    expect(fetchMock.mock.calls.length).toBeGreaterThan(1);
+    expect(fetchMock.mock.calls.length).toBe(3);
   });
 
   it("returns null when no candidate resolves", async () => {

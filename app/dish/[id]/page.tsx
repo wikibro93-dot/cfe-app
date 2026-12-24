@@ -47,6 +47,9 @@ export default function DishDetailPage() {
   const [message, setMessage] = useState("");
   const [requesting, setRequesting] = useState(false);
   const [showSwapModal, setShowSwapModal] = useState(false);
+  const [myDishes, setMyDishes] = useState<any[]>([]);
+  const [offeredDishId, setOfferedDishId] = useState("");
+  const [loadingMyDishes, setLoadingMyDishes] = useState(false);
 
   const { data: dish, isLoading } = useQuery({
     queryKey: ["dish", id],
@@ -58,15 +61,32 @@ export default function DishDetailPage() {
     },
   });
 
+  // Load the requester's own dishes so a direct swap can offer one in return.
+  const loadMyDishes = async () => {
+    if (!user) return;
+    setLoadingMyDishes(true);
+    try {
+      const res = await fetch("/api/dishes?cookId=" + user.id, { credentials: "same-origin" });
+      const data = await res.json();
+      const list = data.dishes || data.data?.dishes || [];
+      setMyDishes(list.filter((d: any) => d.status === "AVAILABLE" && d.isSwappable && d.id !== id));
+    } catch {
+      setMyDishes([]);
+    } finally {
+      setLoadingMyDishes(false);
+    }
+  };
+
   const handleRequestSwap = async () => {
     if (!user) { router.push("/login"); return; }
-    setRequesting(true);
+    if (swapType === "DIRECT" && !offeredDishId) { toast.error("Choose one of your dishes to offer in return"); return; }
+  setRequesting(true);
     try {
       const res = await fetch("/api/swaps", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "same-origin",
-        body: JSON.stringify({ dishId: id, type: swapType, message }),
+        body: JSON.stringify({ dishId: id, type: swapType, message, ...(swapType === "DIRECT" ? { offeredDishId } : {}) }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message);
@@ -249,7 +269,7 @@ export default function DishDetailPage() {
         {canSwap && user && (
           <div className="space-y-3">
             {!showSwapModal ? (
-              <Button fullWidth size="lg" onClick={() => setShowSwapModal(true)}>
+              <Button fullWidth size="lg" onClick={() => { setShowSwapModal(true); loadMyDishes(); }}>
                 🔄 Request Swap
               </Button>
             ) : (
@@ -259,17 +279,20 @@ export default function DishDetailPage() {
                 {/* Swap type */}
                 <div className="flex gap-2">
                   {[
-                    { type: "CREDITS", label: `${dish.priceCredits} Credits`, show: !dish.isFree },
-                    { type: "DIRECT", label: "Direct Swap", show: dish.isSwappable },
-                    { type: "FREE", label: "Free", show: dish.isFree },
-                  ].filter(t => t.show).map(({ type, label }) => (
+                    { type: "CREDITS", label: `${dish.priceCredits} Credits`, show: !dish.isFree, disabled: false },
+                    { type: "DIRECT", label: "Direct Swap", show: dish.isSwappable, disabled: !loadingMyDishes && myDishes.length === 0 },
+                    { type: "FREE", label: "Free", show: dish.isFree, disabled: false },
+                  ].filter((t) => t.show).map(({ type, label, disabled }) => (
                     <button
                       key={type}
-                      onClick={() => setSwapType(type as any)}
+                      disabled={disabled}
+              onClick={() => setSwapType(type as any)}
                       className={`flex-1 py-2 rounded-xl text-sm font-bold border transition-all ${
                         swapType === type
                           ? "border-green-500 bg-green-50 text-green-700"
-                          : "border-stone-200 text-stone-600"
+                          : disabled
+                    ? "border-stone-200 text-stone-300 cursor-not-allowed"
+                    : "border-stone-200 text-stone-600"
                       }`}
                     >
                       {label}
@@ -284,7 +307,23 @@ export default function DishDetailPage() {
                   leftIcon={<MessageSquare size={14} />}
                 />
 
-                {swapType === "CREDITS" && (
+                {swapType === "DIRECT" && (
+          <div className="space-y-1">
+            <label className="text-xs font-bold text-stone-500">Your dish to offer in return</label>
+            <select value={offeredDishId} onChange={(e) => setOfferedDishId(e.target.value)} className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm font-medium text-stone-700">
+              <option value="">Choose one of your dishes…</option>
+              {myDishes.map((d) => (
+                <option key={d.id} value={d.id}>{d.title}</option>
+              ))}
+            </select>
+            {loadingMyDishes ? (
+              <p className="text-xs text-stone-400">Loading your dishes…</p>
+            ) : myDishes.length === 0 ? (
+              <p className="text-xs text-stone-400">Post a dish first to offer a direct swap.</p>
+            ) : null}
+          </div>
+        )}
+        {swapType === "CREDITS" && (
                   <p className="text-xs text-stone-400">
                     Your balance: <strong>{user?.credits || 0} credits</strong> → will deduct {dish.priceCredits} credits
                   </p>

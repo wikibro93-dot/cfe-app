@@ -2,22 +2,22 @@
 
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useAppStore } from "@/store/appStore";
-import { Header } from "@/components/layout/Header";
-import { Button } from "@/components/ui/Button";
+import { useAppStore } from "@/lib/store";
+import Header from "@/components/layout/Header";
+import Button from "@/components/ui/Button";
 import { format } from "date-fns";
-import toast from "react-hot-toast";
+import { toast } from "sonner";
 import Link from "next/link";
-import { isRatingDue } from "@/lib/rating";
+import { isRatingDue } from "@/lib/swap-rating";
 
 
 const STATUS_COLORS: Record<string, string> = {
   PENDING: "bg-amber-100 text-amber-700",
-  CONFIRMED: "bg-blue-100 text-blue-700",
-  PICKED_UP: "bg-purple-100 text-purple-700",
-  COMPLETED: "bg-green-100 text-green-700",
+  CONFIRMED: "bg-green-100 text-green-700",
+  PICKED_UP: "bg-blue-100 text-blue-700",
+  COMPLETED: "bg-emerald-100 text-emerald-700",
   CANCELLED: "bg-stone-100 text-stone-500",
-  DISPUTED: "bg-red-100 text-red-600",
+  DISPUTED: "bg-red-100 text-red-700",
 };
 
 const TYPE_EMOJI: Record<string, string> = {
@@ -29,13 +29,13 @@ export default function SwapsPage() {
   const queryClient = useQueryClient();
   const [role, setRole] = useState<"all" | "buyer" | "cook">("all");
   const [actionLoading, setActionLoading] = useState<string | null>(null);
-
   const { data, isLoading } = useQuery({
     queryKey: ["swaps", role],
     queryFn: async () => {
-      // Auth is the httpOnly cookie — no token header is sent.
+      // Authenticated via HttpOnly session cookie
       const res = await fetch(`/api/swaps?role=${role}`, { credentials: "same-origin" });
       if (!res.ok) throw new Error("Failed to load");
+
       return res.json();
     },
     enabled: !!user,
@@ -45,28 +45,28 @@ export default function SwapsPage() {
     setActionLoading(swapId + action);
     try {
       const res = await fetch(`/api/swaps/${swapId}`, {
-        method: "PATCH",
+        method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "same-origin",
         body: JSON.stringify({ action, ...extra }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.message);
-      toast.success(data.message);
+      if (!res.ok) throw new Error(data.error || "Failed");
+      toast.success("Done!");
       queryClient.invalidateQueries({ queryKey: ["swaps"] });
-      
+
       // Update credits after actions that affect credits
-      if (action === "pickup" || action === "cancel") {
-        // Fetch updated user data to get new credit balance
-        // (/api/auth/me returns the user fields at the top level, not nested.)
+      if (action === "confirm_pickup" || action === "cancel") {
+        // Fetch fresh credit balance
+        // (swap confirm/cancel changes credits)
         const userRes = await fetch("/api/auth/me", { credentials: "same-origin" });
         const userData = await userRes.json();
-        if (userData?.credits !== undefined) {
+        if (userData) {
           updateCredits(userData.credits);
         }
       }
     } catch (err: any) {
-      toast.error(err.message || "Action failed");
+      toast.error(err.message || "Something went wrong");
     } finally {
       setActionLoading(null);
     }
@@ -80,7 +80,7 @@ export default function SwapsPage() {
 
       <div className="px-4 pt-4 space-y-4">
         {/* Role filter */}
-        <div className="flex gap-2 bg-stone-100 rounded-2xl p-1">
+        <div className="flex gap-1 bg-stone-100 p-1 rounded-2xl">
           {[
             { value: "all", label: "All" },
             { value: "buyer", label: "I Requested" },
@@ -118,9 +118,10 @@ export default function SwapsPage() {
             {swaps.map((swap: any) => {
               const isBuyer = swap.buyerId === user?.id;
               const otherPerson = isBuyer ? swap.cook : swap.buyer;
-
               return (
+
                 <div key={swap.id} className="bg-white rounded-2xl border border-stone-100 overflow-hidden">
+                  <Link href={`/swaps/${swap.id}`} className="block hover:bg-stone-50 transition-colors">
                   <div className="p-4">
                     <div className="flex items-start gap-3">
                       {/* Dish image/emoji */}
@@ -142,7 +143,7 @@ export default function SwapsPage() {
                         </p>
                         <div className="flex items-center gap-2 mt-1">
                           <span className="text-xs text-stone-500">
-                            {TYPE_EMOJI[swap.type]} {swap.type}
+                            {TYPE_EMOJI[swap.type]}{swap.type}
                           </span>
                           {swap.creditAmount > 0 && (
                             <span className="text-xs text-green-600 font-semibold">{swap.creditAmount} credits</span>
@@ -153,6 +154,7 @@ export default function SwapsPage() {
                       </div>
                     </div>
                   </div>
+                  </Link>
 
                   {/* Action buttons */}
                   <div className="border-t border-stone-50 px-4 py-3 flex gap-2">
@@ -199,8 +201,8 @@ export default function SwapsPage() {
                     {isBuyer && swap.status === "CONFIRMED" && (
                       <Button
                         size="sm"
-                        loading={actionLoading === swap.id + "pickup"}
-                        onClick={() => doAction(swap.id, "pickup")}
+                        loading={actionLoading === swap.id + "confirm_pickup"}
+                        onClick={() => doAction(swap.id, "confirm_pickup")}
                       >
                         🎉 Confirm Pickup
                       </Button>
@@ -218,15 +220,15 @@ export default function SwapsPage() {
                       </Button>
                     )}
 
-                    {/* Rate — only once the buyer has had time to try the food (24h after pickup) */}
-                    {isBuyer && swap.status === "PICKED_UP" && !swap.rating && isRatingDue(swap.pickedUpAt) && (
+                    {/* Rate (buyer, 24h after pickup) */}
+                    {isBuyer && swap.status === "PICKED_UP" && isRatingDue(swap.pickedUpAt) && (
                       <Link href={`/swaps/${swap.id}/rate`} className="flex-1">
                         <Button size="sm" variant="outline" fullWidth>⭐ Leave Rating</Button>
                       </Link>
                     )}
 
                     {/* Chat */}
-                    {["PENDING","CONFIRMED","PICKED_UP"].includes(swap.status) && (
+                    {["PENDING", "CONFIRMED", "PICKED_UP"].includes(swap.status) && (
                       <Link href={`/swaps/${swap.id}/chat`} className="flex-1">
                         <Button size="sm" variant="ghost" fullWidth>💬 Chat</Button>
                       </Link>

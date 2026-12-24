@@ -4,6 +4,7 @@ import { getCookRatingStats } from "@/lib/ratings";
 import { getAuthUser, unauthorized, notFound, success, serverError, badRequest, forbidden } from "@/lib/middleware";
 import { rateLimit } from "@/lib/ratelimit";
 import { canRevealExactAddress, toPublicDish } from "@/lib/public-feed"; import { effectivePriceCredits, validateDishInput } from "@/lib/dish-validation";
+import { resolveDishPlace } from "@/lib/geo";
 import { parsePickupInstant } from "@/lib/pickup-time";
 
 const CATEGORIES = [
@@ -113,7 +114,21 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       return badRequest("Invalid ingredients");
     }
 
-    const mergedIsFree = body.isFree !== undefined ? body.isFree : dish.isFree; const mergedPrice = body.priceCredits !== undefined ? parseFloat(body.priceCredits) : dish.priceCredits; const mergedFrom = body.pickupFrom !== undefined ? new Date(body.pickupFrom) : dish.pickupFrom; const mergedTo = body.pickupTo !== undefined ? new Date(body.pickupTo) : dish.pickupTo; const dishError = validateDishInput({ pickupFrom: mergedFrom, pickupTo: mergedTo, priceCredits: mergedPrice, isFree: mergedIsFree }); if (dishError) return badRequest(dishError); const updated = await prisma.dish.update({
+    const mergedIsFree = body.isFree !== undefined ? body.isFree : dish.isFree; const mergedPrice = body.priceCredits !== undefined ? parseFloat(body.priceCredits) : dish.priceCredits; const mergedFrom = body.pickupFrom !== undefined ? new Date(body.pickupFrom) : dish.pickupFrom; const mergedTo = body.pickupTo !== undefined ? new Date(body.pickupTo) : dish.pickupTo; const dishError = validateDishInput({ pickupFrom: mergedFrom, pickupTo: mergedTo, priceCredits: mergedPrice, isFree: mergedIsFree }); if (dishError) return badRequest(dishError); // Same pin rule as dish create: an edit that moves the pin (or opens a
+    // legacy "Unknown, Unknown" dish) stores the pin's geocoded place.
+    const editLat = body.latitude !== undefined ? parseFloat(body.latitude) : (dish.latitude ?? NaN);
+    const editLng = body.longitude !== undefined ? parseFloat(body.longitude) : (dish.longitude ?? NaN);
+    const editCity = body.city !== undefined ? body.city : dish.city;
+    const editCountry = body.country !== undefined ? body.country : dish.country;
+    let placeCity = editCity;
+    let placeCountry = editCountry;
+    if (Number.isFinite(editLat) && Number.isFinite(editLng) && (!editCity || editCity === "Unknown" || !editCountry || editCountry === "Unknown")) {
+      const place = await resolveDishPlace({ latitude: editLat, longitude: editLng, city: editCity, country: editCountry });
+      placeCity = place.city !== "Unknown" ? place.city : editCity || "Unknown";
+      placeCountry = place.country !== "Unknown" ? place.country : editCountry || "Unknown";
+    }
+
+    const updated = await prisma.dish.update({
       where: { id },
       data: {
         ...(body.title && { title: body.title.trim() }),
@@ -128,7 +143,9 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
         ...(body.image !== undefined && { image: body.image }),
         ...(body.isSwappable !== undefined && { isSwappable: body.isSwappable }),
         ...(body.isFree !== undefined && { isFree: body.isFree }),
-        ...(body.ingredients !== undefined && { ingredients: body.ingredients }),
+        ....(body.ingredients !== undefined && { ingredients: body.ingredients }),
+        ...(placeCity !== undefined && { city: placeCity }),
+        ...(placeCountry !== undefined && { country: placeCountry }),
         ...(body.latitude !== undefined && body.longitude !== undefined && {
           latitude: parseFloat(body.latitude),
           longitude: parseFloat(body.longitude),

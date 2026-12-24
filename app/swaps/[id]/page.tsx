@@ -270,15 +270,15 @@ export default function SwapDetailsPage() {
         {swap.rating && (
           <div className="bg-white rounded-2xl border border-amber-100 p-4">
             <h4 className="font-bold text-stone-800 mb-2">Rating</h4>
-            <div className="flex items-center gap-1" aria-label={`Rated ${swap.rating.rating} out of 5 stars`}>
+            <div className="flex items-center gap-1" aria-label={`Rated ${swap.rating.score} out of 5 stars`}>
               {[1, 2, 3, 4, 5].map((i) => (
                 <Star
                   key={i}
                   size={20}
-                  className={i <= swap.rating.rating ? "fill-amber-400 text-amber-400" : "text-stone-300"}
+                  className={i <= swap.rating.score ? "fill-amber-400 text-amber-400" : "text-stone-300"}
                 />
               ))}
-              <span className="ml-2 text-sm font-bold text-stone-800">{swap.rating.rating}/5</span>
+              <span className="ml-2 text-sm font-bold text-stone-800">{swap.rating.score}/5</span>
             </div>
             {swap.rating.comment && (
               <p className="mt-2 text-sm text-stone-600">&quot;{swap.rating.comment}&quot;</p>

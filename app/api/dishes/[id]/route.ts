@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/db";
+import { getCookRatingStats } from "@/lib/ratings";
 import { getAuthUser, unauthorized, notFound, success, serverError, badRequest, forbidden } from "@/lib/middleware";
 import { rateLimit } from "@/lib/ratelimit";
 import { canRevealExactAddress, toPublicDish } from "@/lib/public-feed"; import { effectivePriceCredits, validateDishInput } from "@/lib/dish-validation";
@@ -49,6 +50,11 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     // only to the cook or an authenticated swap participant; everyone
     // else gets approximate coordinates and no address.
     const user = await getAuthUser(req);
+    const cookRatingStats = await getCookRatingStats(dish.cookId);
+    Object.assign(dish, {
+      cookRatingAverage: cookRatingStats.ratingAverage,
+      cookRatingCount: cookRatingStats.ratingCount,
+    });
     return success(
       toPublicDish(dish, {
         revealExactAddress: canRevealExactAddress({ userId: user?.id ?? null, dish }),

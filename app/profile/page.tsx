@@ -311,7 +311,7 @@ export default function ProfilePage() {
           <LogOut size={16} /> Sign Out
         </Button>
         <p className="text-center text-xs text-stone-300 pb-4">
-          CFE v1.0 · Built with ❤️ for communities everywhere
+          CFE v1.0{process.env.NEXT_PUBLIC_COMMIT_SHA ? ` · ${process.env.NEXT_PUBLIC_COMMIT_SHA}` : ""} · Built with ❤️ for communities everywhere
         </p>
       </div>
     </div>

@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/Button";
 import { Input, Textarea } from "@/components/ui/Input";
 import toast from "react-hot-toast";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { uploadImage } from "@/lib/upload"; import { validateDishInput } from "@/lib/dish-validation";
+import { uploadImage } from "@/lib/upload"; import { getDishImages } from "@/lib/dish-images"; import { validateDishInput } from "@/lib/dish-validation";
 import { toPickupLocalInput } from "@/lib/pickup-time";
 import dynamic from "next/dynamic";
 
@@ -55,7 +55,7 @@ export default function EditDishPage() {
   });
   const [image, setImage] = useState<string | null>(null);
   const [imageFile, setImageFile] = useState<File | null>(null);
-  const [imageRemoved, setImageRemoved] = useState(false);
+  const [imageRemoved, setImageRemoved] = useState(false); const [extraImages, setExtraImages] = useState<string[]>([]); const [extraFiles, setExtraFiles] = useState<(File | null)[]>([null, null, null]); const extraFileRefs = useRef<(HTMLInputElement | null)[]>([]);
   const [ingredientInput, setIngredientInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [location, setLocation] = useState<{ lat: number; lng: number } | null>(null);
@@ -95,7 +95,7 @@ export default function EditDishPage() {
       tags: dish.tags || [],
       status: dish.status || "AVAILABLE",
     });
-    setImage(dish.image || null);
+    setImage(dish.image || null); setExtraImages(getDishImages(dish).slice(1));
     if (dish.latitude && dish.longitude) {
       setLocation({ lat: dish.latitude, lng: dish.longitude });
     } else if (userLocation) {
@@ -122,7 +122,7 @@ export default function EditDishPage() {
     reader.readAsDataURL(file);
   };
 
-  const addIngredient = () => {
+  const handleExtraImageChange = (index: number) => (e: React.ChangeEvent<HTMLInputElement>) => { const file = e.target.files?.[0]; if (!file) return; setExtraFiles((prev) => prev.map((f, i) => (i === index ? file : f))); const reader = new FileReader(); reader.onload = (ev) => setExtraImages((prev) => { const next = [...prev]; next[index] = ev.target?.result as string; return next; }); reader.readAsDataURL(file); }; const addIngredient = () => {
     const val = ingredientInput.trim();
     if (val && !form.ingredients.includes(val)) {
       setForm((f) => ({ ...f, ingredients: [...f.ingredients, val] }));
@@ -150,7 +150,7 @@ export default function EditDishPage() {
           return;
         }
       }
-      if (imageRemoved) imageUrl = null;
+      if (imageRemoved) imageUrl = null; const extraUploaded: string[] = []; for (let i = 0; i < 3; i++) { const f = extraFiles[i]; if (f) { try { extraUploaded.push(await uploadImage(f)); } catch (err: any) { toast.error(err.message || "Image upload failed"); return; } } else if (extraImages[i]) extraUploaded.push(extraImages[i]); } const allImages = imageUrl ? [imageUrl, ...extraUploaded] : extraUploaded;
 
       const res = await fetch(`/api/dishes/${id}`, {
         method: "PUT",
@@ -158,7 +158,7 @@ export default function EditDishPage() {
         credentials: "same-origin",
         body: JSON.stringify({
           ...form,
-          image: imageUrl,
+          image: imageUrl, images: allImages,
           latitude: location.lat,
           longitude: location.lng,
           address: form.address,
@@ -254,7 +254,7 @@ export default function EditDishPage() {
           <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={handleImageChange} />
         </div>
 
-        {/* Title */}
+        <div className="grid grid-cols-3 gap-2">{[0, 1, 2].map((idx) => (<div key={idx} onClick={() => extraFileRefs.current[idx]?.click()} className="relative h-24 bg-stone-100 rounded-xl border-2 border-dashed border-stone-300 flex items-center justify-center cursor-pointer overflow-hidden">{extraImages[idx] ? (<><img src={extraImages[idx]} alt={`Extra photo ${idx + 2}`} className="w-full h-full object-cover" /><button type="button" onClick={(e) => { e.stopPropagation(); setExtraImages((prev) => prev.map((p, i) => (i === idx ? "" : p))); setExtraFiles((prev) => prev.map((f, i) => (i === idx ? null : f))); }} className="absolute top-1 right-1 bg-black/50 text-white rounded-full p-1"><X size={14} /></button></>) : (<div className="text-center px-1"><Camera size={20} className="mx-auto text-stone-400" /><p className="text-xs text-stone-500 mt-1">Photo {idx + 2} (optional)</p></div>)}<input ref={(el) => { extraFileRefs.current[idx] = el; }} type="file" accept="image/*" className="hidden" onChange={handleExtraImageChange(idx)} /></div>))}</div> {/* Title */}
         <Input
           label="Dish Name *"
           value={form.title}

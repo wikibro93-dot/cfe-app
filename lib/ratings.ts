@@ -11,10 +11,16 @@ export type CookRatingStats = {
  * cook has no ratings yet. Server-only: imports prisma.
  */
 export async function getCookRatingStats(cookId: string): Promise<CookRatingStats> {
-  const stats = await prisma.rating.aggregate({
-    where: { ratedId: cookId },
-    _avg: { score: true },
-    _count: { _all: true },
-  });
-  return { ratingAverage: stats._avg.score, ratingCount: stats._count._all };
+  try {
+    const stats = await prisma.rating.aggregate({
+      where: { ratedId: cookId },
+      _avg: { score: true },
+      _count: { _all: true },
+    });
+    return { ratingAverage: stats._avg.score, ratingCount: stats._count._all };
+  } catch {
+    // Ratings are ancillary: a failed lookup must not fail the dish or
+    // profile request that asked for them.
+    return { ratingAverage: null, ratingCount: 0 };
+  }
 }

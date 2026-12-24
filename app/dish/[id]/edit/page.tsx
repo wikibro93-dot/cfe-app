@@ -10,6 +10,12 @@ import toast from "react-hot-toast";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { uploadImage } from "@/lib/upload"; import { validateDishInput } from "@/lib/dish-validation";
 import { toPickupLocalInput } from "@/lib/pickup-time";
+import dynamic from "next/dynamic";
+
+const LocationPicker = dynamic(
+  () => import("@/components/map/DishMap").then((map) => map.LocationPicker),
+  { ssr: false, loading: () => <div className="h-56 animate-shimmer rounded-xl" /> }
+);
 
 const CATEGORIES = [
   { value: "MAIN_COURSE", label: "Main Course", emoji: "🍛" },
@@ -30,71 +36,87 @@ export default function EditDishPage() {
   const queryClient = useQueryClient();
   const { userLocation, user } = useAppStore();
   const fileRef = useRef<HTMLInputElement>(null);
-
   const [form, setForm] = useState({
     title: "",
     description: "",
-    address: "",
     category: "MAIN_COURSE",
     servings: "2",
     priceCredits: "5",
     pickupFrom: "",
     pickupTo: "",
+    address: "",
+    city: "",
+    country: "",
     isSwappable: true,
     isFree: false,
     ingredients: [] as string[],
+    tags: [] as string[],
+    status: "AVAILABLE" as string,
   });
   const [image, setImage] = useState<string | null>(null);
   const [imageFile, setImageFile] = useState<File | null>(null);
+  const [imageRemoved, setImageRemoved] = useState(false);
   const [ingredientInput, setIngredientInput] = useState("");
   const [loading, setLoading] = useState(false);
-  const [deleting, setDeleting] = useState(false);
-  const [gettingLocation, setGettingLocation] = useState(false);
   const [location, setLocation] = useState<{ lat: number; lng: number } | null>(null);
+  const [geocodedArea, setGeocodedArea] = useState<{ city: string; country: string } | null>(null);
 
-  // Fetch existing dish data
+  const loadDish = async () => {
+    const res = await fetch(`/api/dishes/${id}`);
+    if (!res.ok) throw new Error("Dish not found");
+    const data = await res.json();
+    return data.dish;
+  };
+
   const { data: dish, isLoading, error } = useQuery({
     queryKey: ["dish", id],
-    queryFn: async () => {
-      // Auth is the httpOnly cookie — no token header is sent.
-      const res = await fetch(`/api/dishes/${id}`, { credentials: "same-origin" });
-      if (!res.ok) throw new Error("Dish not found");
-      return res.json();
-    },
+    queryFn: loadDish,
+    enabled: !!id,
   });
 
-  // Populate form when dish data is loaded
   useEffect(() => {
-    if (dish) {
-      // Check if user owns this dish
-      if (user?.id !== dish.cookId) {
-        toast.error("You can only edit your own dishes");
-        router.push(`/dish/${id}`);
-        return;
-      }
-
-      setForm({
-        title: dish.title || "",
-        description: dish.description || "",
-        address: dish.address || "",
-        category: dish.category || "MAIN_COURSE",
-        servings: dish.servings?.toString() || "2",
-        priceCredits: dish.priceCredits?.toString() || "5",
-        pickupFrom: dish.pickupFrom ? toPickupLocalInput(dish.pickupFrom) : "",
-        pickupTo: dish.pickupTo ? toPickupLocalInput(dish.pickupTo) : "",
-        isSwappable: dish.isSwappable ?? true,
-        isFree: dish.isFree ?? false,
-        ingredients: dish.ingredients || [],
-      });
-      setImage(dish.image || null);
-      setLocation(dish.latitude && dish.longitude ? { lat: dish.latitude, lng: dish.longitude } : userLocation);
+    if (!dish) return;
+    const pickupFromLocal = toPickupLocalInput(dish.pickupFrom);
+    const pickupToLocal = toPickupLocalInput(dish.pickupTo);
+    setForm({
+      title: dish.title || "",
+      description: dish.description || "",
+      category: dish.category || "MAIN_COURSE",
+      servings: String(dish.servings ?? 2),
+      priceCredits: String(dish.priceCredits ?? 5),
+      pickupFrom: pickupFromLocal,
+      pickupTo: pickupToLocal,
+      address: dish.address || "",
+      city: dish.city || "",
+      country: dish.country || "",
+      isSwappable: dish.isSwappable ?? true,
+      isFree: dish.isFree ?? false,
+      ingredients: dish.ingredients || [],
+      tags: dish.tags || [],
+      status: dish.status || "AVAILABLE",
+    });
+    setImage(dish.image || null);
+    if (dish.latitude && dish.longitude) {
+      setLocation({ lat: dish.latitude, lng: dish.longitude });
+    } else if (userLocation) {
+      setLocation(userLocation);
     }
-  }, [dish, user, id, router, userLocation]);
+    if (dish.city || dish.country) {
+      setGeocodedArea({ city: dish.city || "Unknown", country: dish.country || "Unknown" });
+    }
+  }, [dish, userLocation]);
+
+  const handleLocationChange = (loc: { lat: number; lng: number }) => {
+    setLocation(loc);
+    // The saved city/country no longer describe the pin once it moves.
+    setGeocodedArea(null);
+  };
 
   const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setImageFile(file);
+    setImageRemoved(false);
     const reader = new FileReader();
     reader.onload = (ev) => setImage(ev.target?.result as string);
     reader.readAsDataURL(file);
@@ -112,29 +134,15 @@ export default function EditDishPage() {
     setForm((f) => ({ ...f, ingredients: f.ingredients.filter((_, idx) => idx !== i) }));
   };
 
-  const getLocation = () => {
-    setGettingLocation(true);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setLocation({ lat: pos.coords.latitude, lng: pos.coords.longitude });
-        setGettingLocation(false);
-        toast.success("Location captured!");
-      },
-      () => {
-        setGettingLocation(false);
-      }
-    );
-  };
-
   const handleSubmit = async () => {
     if (!form.title.trim()) return toast.error("Add a dish title");
     if (!form.pickupFrom || !form.pickupTo) return toast.error("Set pickup time"); const dishError = validateDishInput({ pickupFrom: form.pickupFrom, pickupTo: form.pickupTo, priceCredits: form.isFree ? undefined : Number(form.priceCredits), isFree: form.isFree }); if (dishError) return toast.error(dishError);
+    if (!location) return toast.error("Set your location");
 
     setLoading(true);
     try {
-      let imageUrl = image;
+      let imageUrl: string | null = image;
       if (imageFile) {
-        // Shared, validated upload (type/size checked, Cloudinary URL verified).
         try {
           imageUrl = await uploadImage(imageFile);
         } catch (err: any) {
@@ -142,6 +150,7 @@ export default function EditDishPage() {
           return;
         }
       }
+      if (imageRemoved) imageUrl = null;
 
       const res = await fetch(`/api/dishes/${id}`, {
         method: "PUT",
@@ -150,14 +159,15 @@ export default function EditDishPage() {
         body: JSON.stringify({
           ...form,
           image: imageUrl,
-          latitude: location?.lat,
-          longitude: location?.lng,
+          latitude: location.lat,
+          longitude: location.lng,
+          address: form.address,
+          city: geocodedArea?.city ?? form.city ?? dish.city,
+          country: geocodedArea?.country ?? form.country ?? dish.country,
         }),
       });
-
       const data = await res.json();
       if (!res.ok) throw new Error(data.message);
-
       toast.success("Dish updated! 🎉");
       queryClient.invalidateQueries({ queryKey: ["dish", id] });
       queryClient.invalidateQueries({ queryKey: ["dishes"] });
@@ -169,62 +179,48 @@ export default function EditDishPage() {
     }
   };
 
-  const handleDelete = async () => {
-    if (!window.confirm("Cancel this dish? This cannot be undone.")) return;
-    setDeleting(true);
-    try {
-      const res = await fetch(`/api/dishes/${id}`, {
-        method: "DELETE",
-        credentials: "same-origin",
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.message);
-      toast.success("Dish cancelled");
-      queryClient.invalidateQueries({ queryKey: ["dishes"] });
-      router.push("/feed");
-    } catch (err: any) {
-      toast.error(err.message || "Failed to cancel dish");
-    } finally {
-      setDeleting(false);
-    }
-  };
-
   if (isLoading) {
     return (
-      <div className="min-h-screen bg-stone-50 flex items-center justify-center">
-        <div className="animate-float text-4xl">🍽️</div>
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div className="min-h-screen bg-stone-50 flex items-center justify-center">
-        <div className="text-center">
-          <p className="text-stone-500">Failed to load dish</p>
-          <Button className="mt-4" onClick={() => router.back()}>Go Back</Button>
+      <div className="min-h-screen bg-stone-50 p-4">
+        <div className="space-y-4">
+          <div className="h-8 w-24 bg-stone-200 rounded-lg animate-shimmer" />
+          <div className="h-48 bg-stone-200 rounded-2xl animate-shimmer" />
+          <div className="h-12 bg-stone-200 rounded-xl animate-shimmer" />
         </div>
       </div>
     );
   }
 
-  const selectedCat = CATEGORIES.find((c) => c.value === form.category);
+  if (error || !dish) {
+    return (
+      <div className="min-h-screen bg-stone-50 flex items-center justify-center p-4">
+        <div className="text-center">
+          <p className="text-stone-600 font-medium mb-4">Dish not found</p>
+          <Button onClick={() => router.push("/feed")}>Back to Feed</Button>
+        </div>
+      </div>
+    );
+  }
+
+  const isOwner = user?.id === dish.cookId;
+  if (!isOwner) {
+    return (
+      <div className="min-h-screen bg-stone-50 flex items-center justify-center p-4">
+        <div className="text-center">
+          <p className="text-stone-600 font-medium mb-4">You can only edit your own dishes</p>
+          <Button onClick={() => router.push(`/dish/${id}`)}>Back to Dish</Button>
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <div className="min-h-screen bg-stone-50 pb-24">
-      {/* Header with back button */}
-      <div className="sticky top-0 z-40 bg-white/80 backdrop-blur-md border-b border-stone-200">
-        <div className="flex items-center justify-between px-4 py-3 max-w-lg mx-auto">
-          <button
-            onClick={() => router.back()}
-            className="flex items-center gap-2 text-stone-700 hover:text-stone-900 transition-colors"
-          >
-            <ArrowLeft size={20} />
-            <span className="font-semibold">Back</span>
-          </button>
-          <h1 className="font-bold text-lg">Edit Dish</h1>
-          <div className="w-20" /> {/* Spacer for center alignment */}
-        </div>
+    <div>
+      <div className="flex items-center gap-2 px-4 pt-4">
+        <button onClick={() => router.back()} className="p-2 rounded-full hover:bg-stone-100">
+          <ArrowLeft size={20} className="text-stone-600" />
+        </button>
+        <h1 className="text-xl font-bold text-stone-800">Edit Dish</h1>
       </div>
 
       <div className="px-4 py-4 space-y-5">
@@ -234,7 +230,20 @@ export default function EditDishPage() {
           className="relative h-48 bg-linear-to-br from-green-50 to-emerald-50 rounded-2xl border-2 border-dashed border-green-300 flex items-center justify-center cursor-pointer overflow-hidden hover:border-green-500 transition-colors"
         >
           {image ? (
-            <img src={image} alt="dish" className="w-full h-full object-cover rounded-2xl" />
+            <>
+              <img src={image} alt="dish" className="w-full h-full object-cover rounded-2xl" />
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setImage(null);
+                  setImageFile(null);
+                  setImageRemoved(true);
+                }}
+                className="absolute top-2 right-2 bg-white rounded-full p-1.5 shadow-lg"
+              >
+                <X size={16} />
+              </button>
+            </>
           ) : (
             <div className="text-center">
               <Camera size={32} className="text-green-400 mx-auto mb-2" />
@@ -248,7 +257,6 @@ export default function EditDishPage() {
         {/* Title */}
         <Input
           label="Dish Name *"
-          placeholder="e.g. Mum&apos;s Biryani, Homemade Pasta..."
           value={form.title}
           onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))}
         />
@@ -256,7 +264,6 @@ export default function EditDishPage() {
         {/* Description */}
         <Textarea
           label="Description"
-          placeholder="Tell people about your dish..."
           value={form.description}
           onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))}
           rows={3}
@@ -291,7 +298,6 @@ export default function EditDishPage() {
             label="Servings *"
             type="number"
             min="1"
-            placeholder="2"
             value={form.servings}
             onChange={(e) => setForm((f) => ({ ...f, servings: e.target.value }))}
           />
@@ -299,7 +305,6 @@ export default function EditDishPage() {
             label="Credits"
             type="number"
             min="0"
-            placeholder="5"
             value={form.priceCredits}
             onChange={(e) => setForm((f) => ({ ...f, priceCredits: e.target.value }))}
             disabled={form.isFree}
@@ -350,6 +355,65 @@ export default function EditDishPage() {
           )}
         </div>
 
+        {/* Address */}
+        <Input
+          label="Address"
+          value={form.address}
+          onChange={(e) => setForm((f) => ({ ...f, address: e.target.value }))}
+        />
+
+        {/* City / Country */}
+        <div className="grid grid-cols-2 gap-3">
+          <Input
+            label="City"
+            value={form.city}
+            onChange={(e) => setForm((f) => ({ ...f, city: e.target.value }))}
+          />
+          <Input
+            label="Country"
+            value={form.country}
+            onChange={(e) => setForm((f) => ({ ...f, country: e.target.value }))}
+          />
+        </div>
+
+        {/* Location — map with tap-to-place pin and "Use my live location" */}
+        <div>
+          <label className="flex items-center gap-1.5 text-sm font-semibold text-stone-700 mb-2">
+            <MapPin className="h-4 w-4 text-stone-500" /> Location
+          </label>
+          <p className="text-xs text-stone-500 mb-2">
+            Tap the map to place your pickup pin, or drag the pin to adjust it.
+          </p>
+          <LocationPicker
+            value={location}
+            onChange={handleLocationChange}
+            address={form.address}
+            onReverseGeocodedAddress={(label) => {
+              if (!form.address.trim()) setForm((prev) => ({ ...prev, address: label }));
+            }}
+          />
+        </div>
+
+        {/* Status */}
+        <div>
+          <label className="block text-sm font-semibold text-stone-700 mb-2">Status</label>
+          <div className="flex gap-2">
+            {["AVAILABLE", "RESERVED", "PICKED_UP", "COMPLETED"].map((s) => (
+              <button
+                key={s}
+                onClick={() => setForm((f) => ({ ...f, status: s }))}
+                className={`px-3 py-2 text-xs font-semibold rounded-lg border transition-all ${
+                  form.status === s
+                    ? "border-green-500 bg-green-50 text-green-700"
+                    : "border-stone-200 bg-white text-stone-600"
+                }`}
+              >
+                {s.replace("_", " ")}
+              </button>
+            ))}
+          </div>
+        </div>
+
         {/* Toggles */}
         <div className="bg-white rounded-2xl border border-stone-100 divide-y divide-stone-100">
           {[
@@ -377,44 +441,9 @@ export default function EditDishPage() {
           ))}
         </div>
 
-        {/* Location */}
-        <div className="bg-white rounded-2xl border border-stone-100 p-4">
-          <Input
-            label="Pickup address"
-            placeholder="Street, area, city"
-            value={form.address}
-            onChange={(e) => setForm((f) => ({ ...f, address: e.target.value }))}
-          />
-        </div>
-
-        <div className="bg-white rounded-2xl border border-stone-100 p-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm font-bold text-stone-800">📍 Pickup Location</p>
-              <p className="text-xs text-stone-400">
-                {location ? `${location.lat.toFixed(4)}, ${location.lng.toFixed(4)}` : "Not set"}
-              </p>
-            </div>
-            <Button variant="outline" size="sm" onClick={getLocation} loading={gettingLocation}>
-              <MapPin size={14} />
-              {location ? "Update" : "Set Location"}
-            </Button>
-          </div>
-        </div>
-
-        {/* Submit */}
         <Button fullWidth size="lg" onClick={handleSubmit} loading={loading}>
           💾 Save Changes
         </Button>
-
-        {/* Cancel dish — DELETE /api/dishes/[id] previously had no UI calling it */}
-        <button
-          onClick={handleDelete}
-          disabled={deleting}
-          className="w-full py-3 text-sm font-bold text-red-600 bg-red-50 hover:bg-red-100 rounded-2xl transition-colors disabled:opacity-40"
-        >
-          {deleting ? "Cancelling…" : "🗑️ Cancel Dish"}
-        </button>
       </div>
     </div>
   );

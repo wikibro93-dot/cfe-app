@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query"; import { getDishImages } from "@/lib/dish-images";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft, Clock, MapPin, Users, Star, Zap, MessageSquare } from "lucide-react";
 import { useAppStore } from "@/store/appStore";

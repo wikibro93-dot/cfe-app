@@ -5,7 +5,7 @@ import { getAuthUser, unauthorized, success, serverError, badRequest } from "@/l
 import { getBoundingBox } from "@/lib/geo";
 import { rateLimit } from "@/lib/ratelimit";
 import { toPublicDish } from "@/lib/public-feed"; import { validatePickupWindow, validatePriceCredits } from "@/lib/dish-validation";
-import { parsePickupInstant } from "@/lib/pickup-time";
+import { parsePickupInstant } from "@/lib/pickup-time";import { normalizeDishImages, validateDishImages } from "@/lib/dish-images";
 
 type DishWithCook = Prisma.DishGetPayload<{
   include: {
@@ -196,7 +196,7 @@ export async function POST(req: NextRequest) {
     const priceProvided = priceCredits !== undefined && priceCredits !== null && priceCredits !== ""; const priceError = validatePriceCredits(priceProvided ? credits : undefined, isFree === true); if (priceError) return badRequest(priceError);
     const money = priceMoney === undefined || priceMoney === null || priceMoney === "" ? null : parseFloat(priceMoney);
     if (money !== null && (!Number.isFinite(money) || money < 0)) return badRequest("Invalid money price");
-    if (image !== undefined && image !== null && image !== "" && !isCloudinaryUrl(image)) {
+    const imagesError = validateDishImages(body.images);   if (imagesError) return badRequest(imagesError);   if (Array.isArray(body.images) && body.images.some((u: unknown) => typeof u !== "string" || !isCloudinaryUrl(u))) return badRequest("Dish images must be Cloudinary upload URLs");   const images = normalizeDishImages(body.images, image);   if (image !== undefined && image !== null && image !== "" && !isCloudinaryUrl(image)) {
       return badRequest("Dish image must be a Cloudinary upload URL");
     }
     if (ingredients !== undefined && (!Array.isArray(ingredients) || ingredients.length > 50 || ingredients.some((i: unknown) => typeof i !== "string" || i.length > 100))) {
@@ -215,7 +215,7 @@ export async function POST(req: NextRequest) {
         description,
         ingredients: ingredients || [],
         category,
-        image: image || null,
+        image: images[0] || null, images,
         servings: servingsNum,
         quantity: quantity || servings.toString(),
         unit: unit || "servings",

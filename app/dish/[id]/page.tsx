@@ -228,7 +228,7 @@ export default function DishDetailPage() {
                 <span className="text-xs bg-green-100 text-green-700 font-bold px-1.5 py-0.5 rounded-full">✓ Cook</span>
               )}
             </div>
-            <p className="text-xs text-stone-400">{dish.cook?.totalSwaps || 0} swaps completed</p>
+            <p className="text-xs text-stone-400">{dish.cook?.totalSwaps || 0} swaps completed{dish.cookRatingCount > 0 && (<> · <span className="text-amber-500">★</span> {dish.cookRatingAverage?.toFixed(1)} ({dish.cookRatingCount} {dish.cookRatingCount === 1 ? "rating" : "ratings"})</>)}</p>
           </div>
         </div>
 

@@ -294,22 +294,23 @@ return { point: LAHORE_FALLBACK, source: "fallback" };
   // Dish place from the pin (launch fix, 24 Dec 2026): the post/edit forms
 // send the cook's profile city/country (or "Unknown" when the profile has
 // none), so dishes stored "Unknown, Unknown". The pin itself is the truth:
-// reverse-geocode it when the client did not send a real place.
+// always reverse-geocode it and store that place. The client-sent values
+// are only a fallback for a half the lookup could not resolve, or when
+// the lookup fails outright - never a replacement for the pin.
 export async function resolveDishPlace(input: {
   latitude: number;
   longitude: number;
   city?: string | null;
   country?: string | null;
 }): Promise<{ city: string; country: string }> {
-  const city = input.city?.trim();
-  const country = input.country?.trim();
-  if (city && city !== "Unknown" && country && country !== "Unknown") {
-    return { city, country };
-  }
   const place = await reverseGeocode(input.latitude, input.longitude);
+  const fallback = (value?: string | null) => {
+    const trimmed = value?.trim();
+    return trimmed && trimmed !== "Unknown" ? trimmed : "Unknown";
+  };
   return {
-    city: city && city !== "Unknown" ? city : place.city,
-    country: country && country !== "Unknown" ? country : place.country,
+    city: place.city !== "Unknown" ? place.city : fallback(input.city),
+    country: place.country !== "Unknown" ? place.country : fallback(input.country),
   };
 }
 

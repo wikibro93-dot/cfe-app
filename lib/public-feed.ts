@@ -10,7 +10,7 @@
  * dish's cook or to an authenticated participant in a swap for that dish.
  */
 
-export const PUBLIC_FEED_ROUTES = ["/", "/feed"] as const;
+import { getDishImages } from "./dish-images"; export const PUBLIC_FEED_ROUTES = ["/", "/feed"] as const;
 
 export const GATED_ROUTES = [
   "/post",
@@ -70,7 +70,7 @@ export function toPublicDish<T extends DishWithLocation>(
 ): PublicDish<T> {
   const revealExactAddress = options?.revealExactAddress ?? false;
   return {
-    ...dish,
+    ...dish, images: getDishImages(dish as { image?: string | null; images?: string[] | null }),
     latitude: approximateCoordinate(dish.latitude ?? null),
     longitude: approximateCoordinate(dish.longitude ?? null),
     address: revealExactAddress ? (dish.address ?? null) : null,

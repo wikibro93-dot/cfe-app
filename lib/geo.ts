@@ -32,63 +32,84 @@ export function getBoundingBox(
   };
 }
 
-export async function reverseGeocode(lat: number, lon: number): Promise<{ city: string; country: string }> {
-  try {
-    const res = await fetch(
-      `https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lon}&format=json`,
-      { headers: { "User-Agent": "CommunityFoodExchange/1.0" } }
-    );
-    const data = await res.json();
-    return {
-      city: data.address?.city || data.address?.town || data.address?.village || "Unknown",
-      country: data.address?.country || "Unknown",
-    };
-  } catch {
-    return { city: "Unknown", country: "Unknown" };
-  }
-}
-
 /**
- * Reverse-geocode a point to a human-readable address line, for filling the
- * address field after a live-location or map-tap pick. Returns null when the
- * lookup fails so the caller's typed address is never clobbered.
+ * Reverse-geocode coordinates into a city + country label.
+ * Uses OpenStreetMap Nominatim. Never throws — returns null on failure.
  */
-export async function reverseGeocodeAddress(lat: number, lon: number): Promise<string | null> {
+export async function reverseGeocode(
+  lat: number,
+  lon: number
+): Promise<{ city: string; country: string } | null> {
   try {
     const res = await fetch(
-      `https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lon}&format=jsonv2`,
+      `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}`,
       { headers: { "User-Agent": "CommunityFoodExchange/1.0" } }
     );
     if (!res.ok) return null;
     const data = await res.json();
-    return typeof data.display_name === "string" && data.display_name.trim()
-      ? data.display_name
-      : null;
+    const addr = data.address || {};
+    const city =
+      addr.city || addr.town || addr.village || addr.county || addr.state || "";
+    const country = addr.country || "";
+    return { city, country };
   } catch {
     return null;
   }
 }
 
 /**
- * Distance display (P4).
- *
- * Dish cards and the dish detail page show how far a dish is from the
- * viewer as "X km away". The distance is computed from the viewer's
- * location when granted (geolocation) and falls back to the viewer's saved
- * area; when neither is available the distance is hidden, never an error.
- * Only the distance is shown — never the exact address or exact pin.
+ * Mapbox access token for address geocoding and reverse-geocoding.
+ * Read from the NEXT_PUBLIC_MAPBOX_TOKEN env var. When it is not set
+ * (or a Mapbox call fails), the address lookup returns null and the map
+ * falls back to a manual tap — posting is never blocked.
  */
+function getMapboxToken(): string | null {
+  const token = process.env.NEXT_PUBLIC_MAPBOX_TOKEN;
+  return token && token.trim() ? token.trim() : null;
+}
 
-/** A geographic point (latitude / longitude in decimal degrees). */
-export type GeoPoint = { lat: number; lng: number };
-
-/** A viewer profile location, as stored on the user record. */
-export type SavedArea = { latitude?: number | null; longitude?: number | null };
+const MAPBOX_GEOCODING_BASE =
+  "https://api.mapbox.com/geocoding/v5/mapbox.places";
 
 /**
- * Format a distance in kilometres for display: whole metres under 1 km,
- * one decimal place in kilometres above ("500 m away" / "2.3 km away").
+ * Reverse-geocode coordinates into a human-readable street address.
+ * Uses the Mapbox Geocoding API. Returns the place name (e.g.
+ * "Main Boulevard Gulberg, Gulberg III, Lahore") or null.
+ * Used by the live-location button to fill the address when the cook
+ * has not typed one. Returns null when the Mapbox token is not set or
+ * the lookup fails. Never throws.
  */
+export async function reverseGeocodeAddress(
+  lat: number,
+  lon: number
+): Promise<string | null> {
+  const token = getMapboxToken();
+  if (!token) return null;
+  try {
+    const res = await fetch(
+      `${MAPBOX_GEOCODING_BASE}/${lon},${lat}.json?access_token=${encodeURIComponent(
+        token
+      )}&limit=1`
+    );
+    if (!res.ok) return null;
+    const data = await res.json();
+    const first = Array.isArray(data?.features) ? data.features[0] : undefined;
+    return typeof first?.place_name === "string" ? first.place_name : null;
+  } catch {
+    return null;
+  }
+}
+
+export type GeoPoint = {
+  lat: number;
+  lng: number;
+};
+
+export type SavedArea = {
+  latitude?: number | null;
+  longitude?: number | null;
+};
+
 export function formatDistance(distanceKm: number): string {
   if (distanceKm < 1) {
     return `${Math.round(distanceKm * 1000)} m away`;
@@ -96,34 +117,25 @@ export function formatDistance(distanceKm: number): string {
   return `${distanceKm.toFixed(1)} km away`;
 }
 
-/**
- * Resolve the viewer's location: the granted geolocation first, then the
- * saved area on their profile. Returns null when neither is available, so
- * callers hide the distance instead of showing an error.
- */
 export function resolveViewerLocation(
-  userLocation: GeoPoint | null | undefined,
+  userLocation: GeoPoint | null,
   user?: SavedArea | null
 ): GeoPoint | null {
   if (userLocation) return userLocation;
-  if (typeof user?.latitude === "number" && typeof user?.longitude === "number") {
+  if (user?.latitude != null && user?.longitude != null) {
     return { lat: user.latitude, lng: user.longitude };
   }
   return null;
 }
 
-/**
- * Haversine distance in kilometres from the viewer to a dish, or null when
- * the viewer's location or the dish coordinates are not available.
- */
 export function distanceFromViewer(
-  viewerLocation: GeoPoint | null | undefined,
+  viewerLocation: GeoPoint | null,
   dishLatitude: number | null | undefined,
   dishLongitude: number | null | undefined
 ): number | null {
-  if (!viewerLocation) return null;
-  if (dishLatitude === undefined || dishLatitude === null) return null;
-  if (dishLongitude === undefined || dishLongitude === null) return null;
+  if (!viewerLocation || dishLatitude == null || dishLongitude == null) {
+    return null;
+  }
   return haversineDistance(
     viewerLocation.lat,
     viewerLocation.lng,
@@ -133,108 +145,141 @@ export function distanceFromViewer(
 }
 
 /**
- * Geocode candidates for a typed address, longest first.
- *
- * A normal house/street address such as "TEST - Street 1, Gulberg III,
- * Lahore" does not resolve as a whole in Nominatim, so the lookup retries
- * with progressively shorter suffixes (dropping a leading "LABEL - "
- * prefix, then leading comma-separated tokens) until one resolves. The
- * full address is always tried first.
+ * Candidate queries for geocoding a typed address, most specific first.
+ * The full address is tried first, then a leading single-word "LABEL - "
+ * prefix is dropped, then progressively shorter comma-separated suffixes.
+ * Single-part addresses drop their leading words one at a time.
+ * E.g. "TEST - Street 1, Gulberg III, Lahore" tries
+ *   "TEST - Street 1, Gulberg III, Lahore",
+ *   "Street 1, Gulberg III, Lahore",
+ *   "Gulberg III, Lahore",
+ *   "Lahore".
  */
 export function addressGeocodeCandidates(address: string): string[] {
-  const candidates: string[] = [];
-  const push = (value: string) => {
-    const trimmed = value.trim();
-    if (trimmed && !candidates.includes(trimmed)) candidates.push(trimmed);
-  };
-  push(address);
-  const prefixMatch = address.match(/^([A-Za-z]+)\s*[-\u2013\u2014]\s+(.+)$/);
-  const withoutPrefix = prefixMatch ? prefixMatch[2] : address;
-  push(withoutPrefix);
-  const parts = withoutPrefix
+  const trimmed = address.trim();
+  if (!trimmed) return [];
+
+  const candidates: string[] = [trimmed];
+
+  // Drop a leading "LABEL - " prefix (e.g. "TEST - Street 1, ...").
+  const labelMatch = trimmed.match(/^[A-Za-z0-9][A-Za-z0-9 ]* - (.+)$/);
+  const withoutLabel = labelMatch ? labelMatch[1].trim() : trimmed;
+  if (withoutLabel && withoutLabel !== trimmed) {
+    candidates.push(withoutLabel);
+  }
+
+  // Progressively shorter comma-separated suffixes.
+  const base = withoutLabel;
+  const parts = base
     .split(",")
-    .map((part) => part.trim())
+    .map((p) => p.trim())
     .filter(Boolean);
   for (let i = 1; i < parts.length; i++) {
-    push(parts.slice(i).join(", "));
-  }
-  if (parts.length <= 1) {
-    const words = withoutPrefix.split(/\s+/).filter(Boolean);
-    for (let i = 1; i < words.length - 1; i++) {
-      push(words.slice(i).join(" "));
+    const suffix = parts.slice(i).join(", ");
+    if (suffix && !candidates.includes(suffix)) {
+      candidates.push(suffix);
     }
   }
+
+  // Single-part addresses: drop leading words one at a time
+  // (e.g. "House 12 Street 1 Gulberg" -> "Street 1 Gulberg" -> "Gulberg").
+  if (parts.length === 1) {
+    const words = parts[0].split(/\s+/).filter(Boolean);
+    for (let i = 1; i < words.length; i++) {
+      const rest = words.slice(i).join(" ");
+      if (rest && !candidates.includes(rest)) {
+        candidates.push(rest);
+      }
+    }
+  }
+
   return candidates;
 }
 
+export type GeocodeResult = {
+  latitude: number;
+  longitude: number;
+  displayName?: string;
+  matchedQuery?: string;
+};
+
+/**
+ * Geocode a typed address to coordinates using the Mapbox Geocoding API.
+ * Tries the address itself first, then progressively shorter suffixes
+ * (see addressGeocodeCandidates), so a house/street prefix does not stop
+ * the map from centring on the area. Returns the first hit with its
+ * coordinates, place name and the query that matched, or null when the
+ * Mapbox token is not set or nothing resolves. Never throws.
+ */
 export async function geocodeAddress(
   address: string
-): Promise<{ latitude: number; longitude: number; displayName?: string; matchedQuery?: string } | null> {
+): Promise<GeocodeResult | null> {
+  const token = getMapboxToken();
+  if (!token) return null;
   const candidates = addressGeocodeCandidates(address);
   for (const query of candidates) {
     try {
       const res = await fetch(
-        `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(query)}&format=json&limit=1`,
-        { headers: { "User-Agent": "CommunityFoodExchange/1.0" } }
+        `${MAPBOX_GEOCODING_BASE}/${encodeURIComponent(
+          query
+        )}.json?access_token=${encodeURIComponent(token)}&limit=1`
       );
       if (!res.ok) continue;
       const data = await res.json();
-      if (Array.isArray(data) && data.length > 0) {
-        return {
-          latitude: parseFloat(data[0].lat),
-          longitude: parseFloat(data[0].lon),
-          displayName: typeof data[0].display_name === "string" ? data[0].display_name : undefined,
-          matchedQuery: query,
-        };
-      }
+      const first = Array.isArray(data?.features) ? data.features[0] : undefined;
+      if (!first) continue;
+      const center = first.center;
+      if (!Array.isArray(center) || center.length < 2) continue;
+      const longitude = Number(center[0]);
+      const latitude = Number(center[1]);
+      if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) continue;
+      return {
+        latitude,
+        longitude,
+        displayName:
+          typeof first.place_name === "string" ? first.place_name : undefined,
+        matchedQuery: query,
+      };
     } catch {
-      // Try the next (shorter) candidate.
+      // Try the next candidate.
     }
   }
   return null;
 }
 
-/** Message shown when the device position cannot be obtained. */
 export const LIVE_LOCATION_ERROR_MESSAGE =
   "Couldn't get your live location \u2014 tap the map to place the pin instead";
 
-/**
- * Request the device's current position exactly once, at high accuracy.
- * Never called automatically on page load — only from the cook's explicit
- * "Use my live location" tap. Rejects with LIVE_LOCATION_ERROR_MESSAGE
- * when permission is denied, the position is unavailable, or it times out.
- */
-export function requestLiveLocation(timeoutMs = 10000): Promise<{ latitude: number; longitude: number }> {
-  return new Promise((resolve, reject) => {
-    if (typeof navigator === "undefined" || !navigator.geolocation) {
-      reject(new Error("Live location isn't available in this browser \u2014 tap the map to place the pin instead"));
-      return;
-    }
+export async function requestLiveLocation(
+  timeoutMs = 10000
+): Promise<GeoPoint> {
+  if (!("geolocation" in navigator)) {
+    throw new Error(
+      "Live location isn't available in this browser \u2014 tap the map to place the pin instead"
+    );
+  }
+  return new Promise<GeoPoint>((resolve, reject) => {
     navigator.geolocation.getCurrentPosition(
-      (position) =>
-        resolve({ latitude: position.coords.latitude, longitude: position.coords.longitude }),
-      () => reject(new Error(LIVE_LOCATION_ERROR_MESSAGE)),
+      (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+      () =>
+        reject(new Error(LIVE_LOCATION_ERROR_MESSAGE)),
       { enableHighAccuracy: true, timeout: timeoutMs, maximumAge: 0 }
     );
   });
 }
 
 /**
- * Fallback viewer location (distance fix, issue C).
- *
- * Feed cards and the dish page show "X km away" from the viewer, but
- * resolveViewerLocation() returns null when the viewer has neither a
- * granted device location nor saved profile coordinates — which is the
- * normal case, so the distance almost never rendered (it appeared only on
- * the rare load where a device location was still stored). This resolver
- * always returns a point: the device location first, then the saved
- * profile coordinates, then the centre of the viewer's saved city, and
- * finally Lahore city centre. Distances from a city/fallback point are
- * approximate (from the viewer's area), never the viewer's exact position.
+ * Lahore city centre — used only as a last-resort viewer location so a
+ * distance can still be shown when the viewer has no device location,
+ * no saved area and no saved city. Distances from it are approximate
+ * (from the viewer's area), never the exact position.
  */
-
 export const LAHORE_FALLBACK: GeoPoint = { lat: 31.5204, lng: 74.3587 };
 
+/**
+ * City centres used when a viewer has a saved city but no coordinates.
+ * Keep the list small and to the cities the exchange serves.
+ */
 export const CITY_CENTERS: Record<string, GeoPoint> = {
   lahore: { lat: 31.5204, lng: 74.3587 },
   islamabad: { lat: 33.6938, lng: 73.0652 },
@@ -249,13 +294,23 @@ export type ViewerLocationResult = {
   source: "device" | "profile" | "city" | "fallback";
 };
 
+/**
+ * Resolve the viewer's location for distance display. Prefers the device
+ * location, then the saved area (profile coordinates), then the saved
+ * city's centre, and finally the Lahore fallback so a distance is always
+ * shown. Never returns null and never throws.
+ */
 export function resolveViewerLocationWithFallback(
-  userLocation: GeoPoint | null | undefined,
+  userLocation: GeoPoint | null,
   user?: (SavedArea & { city?: string | null }) | null
 ): ViewerLocationResult {
-  if (userLocation) return { point: userLocation, source: "device" };
-  const resolved = resolveViewerLocation(userLocation, user);
-  if (resolved) return { point: resolved, source: "profile" };
+  const fromDeviceOrProfile = resolveViewerLocation(userLocation, user);
+  if (fromDeviceOrProfile) {
+    return {
+      point: fromDeviceOrProfile,
+      source: userLocation ? "device" : "profile",
+    };
+  }
   const cityKey = user?.city?.trim().toLowerCase();
   if (cityKey && CITY_CENTERS[cityKey]) {
     return { point: CITY_CENTERS[cityKey], source: "city" };

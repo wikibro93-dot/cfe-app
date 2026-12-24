@@ -78,7 +78,7 @@ export async function reverseGeocodeAddress(lat: number, lon: number): Promise<s
     if (!res.ok) return null;
     const data = await res.json();
     const features = Array.isArray(data?.features) ? data.features : [];
-      const first = features.find((feature) => isPakistanMapboxFeature(feature) && isInPakistan({ lat: Number(feature?.center?.[1]), lng: Number(feature?.center?.[0]) })) ?? features.find((feature) => isInPakistan({ lat: Number(feature?.center?.[1]), lng: Number(feature?.center?.[0]) }));
+      const first = features.find((feature: { context?: Array<{ short_code?: string }>; place_name?: string; center?: number[] }) => isPakistanMapboxFeature(feature) && isInPakistan({ lat: Number(feature?.center?.[1]), lng: Number(feature?.center?.[0]) })) ?? features.find((feature: { context?: Array<{ short_code?: string }>; place_name?: string; center?: number[] }) => isInPakistan({ lat: Number(feature?.center?.[1]), lng: Number(feature?.center?.[0]) }));
     return typeof first?.place_name === "string" ? first.place_name : null;
   } catch {
     return null;
@@ -197,7 +197,7 @@ export async function geocodeAddress(
       if (!res.ok) continue;
       const data = await res.json();
       const features = Array.isArray(data?.features) ? data.features : [];
-      const first = features.find((feature) => isPakistanMapboxFeature(feature) && isInPakistan({ lat: Number(feature?.center?.[1]), lng: Number(feature?.center?.[0]) })) ?? features.find((feature) => isInPakistan({ lat: Number(feature?.center?.[1]), lng: Number(feature?.center?.[0]) }));
+      const first = features.find((feature: { context?: Array<{ short_code?: string }>; place_name?: string; center?: number[] }) => isPakistanMapboxFeature(feature) && isInPakistan({ lat: Number(feature?.center?.[1]), lng: Number(feature?.center?.[0]) })) ?? features.find((feature: { context?: Array<{ short_code?: string }>; place_name?: string; center?: number[] }) => isInPakistan({ lat: Number(feature?.center?.[1]), lng: Number(feature?.center?.[0]) }));
       if (!first) continue;
       const center = first.center;
       if (!Array.isArray(center) || center.length < 2) continue;

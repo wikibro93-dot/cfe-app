@@ -421,7 +421,6 @@ export function DishMap({
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
           <div className="text-center">
             <MapPin size={28} className="text-stone-300 mx-auto mb-1" />
-            {editable && (<p className="text-xs font-medium text-stone-600">Tap the map to place your pickup pin, or use your live location — the typed address is only extra info.</p>)}
       <p className="text-xs text-stone-400 font-medium">No dishes on map</p>
           </div>
         </div>
@@ -662,7 +661,7 @@ export function LocationPicker({
 
   return (
     <div className="space-y-1.5">
-      {editable && (<p className="text-xs font-medium text-stone-600">Tap the map to place your pickup pin, or use your live location — the typed address is only extra info.</p>)}
+      <p className="text-xs font-medium text-stone-600">Tap the map to place your pickup pin, or use your live location — the typed address is only extra info.</p>
       <p className="text-xs text-stone-400 font-medium">
         {value ? `📍 ${value.lat.toFixed(5)}, ${value.lng.toFixed(5)}` : "Tap on map to set pickup location"}
       </p>

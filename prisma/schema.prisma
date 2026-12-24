@@ -46,7 +46,6 @@ model User {
   totalDishes     Int      @default(0)
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
-
   dishes          Dish[]
   swapsAsBuyer    Swap[]             @relation("BuyerSwaps")
   swapsAsCook     Swap[]             @relation("CookSwaps")
@@ -61,161 +60,135 @@ model User {
 model OTP {
   id        String   @id @default(cuid())
   phone     String
-  // SHA-256 hash of the 6-digit code — the plain code is NEVER stored.
   code      String
+  purpose   String   @default("login")
   expiresAt DateTime
   used      Boolean  @default(false)
-  // Failed verification attempts; the code is invalidated at 5.
-  attempts  Int      @default(0)
   createdAt DateTime @default(now())
-  user      User?    @relation(fields: [userId], references: [id])
-  userId    String?
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId    String
 
-  @@index([phone, used, expiresAt])
+  @@index([phone])
 }
 
 model Dish {
-  id           String       @id @default(cuid())
-  title        String
-  description  String?
-  ingredients  String[]
-  category     DishCategory
-  image        String?
-  servings     Int
-  quantity     String
-  unit         String       @default("servings")
-  priceCredits Float        @default(0)
-  priceMoney   Float?
-  currency     String?
-  status       DishStatus   @default(AVAILABLE)
-  pickupFrom   DateTime
-  pickupTo     DateTime
-  latitude     Float
-  longitude    Float
-  address      String?
-  city         String
-  country      String
-  isSwappable  Boolean      @default(true)
-  isFree       Boolean      @default(false)
-  tags         String[]     @default([])
-  viewCount    Int          @default(0)
-  createdAt    DateTime     @default(now())
-  updatedAt    DateTime     @updatedAt
+  id            String      @id @default(cuid())
+  title         String
+  description   String?
+  image         String?
+  images        String[]    @default([])
+  category      DishCategory @default(MAIN_COURSE)
+  servings      Int         @default(1)
+  priceCredits  Float       @default(0)
+  priceMoney    Float?
+  currency      String?
+  pickupFrom    DateTime
+  pickupTo      DateTime
+  address       String?
+  city          String?
+  country       String?
+  latitude      Float?
+  longitude     Float?
+  ingredients   String[]    @default([])
+  tags          String[]    @default([])
+  status        DishStatus  @default(AVAILABLE)
+  isSwappable   Boolean     @default(true)
+  isFree        Boolean     @default(false)
+  rating        Float       @default(0)
+  ratingCount   Int         @default(0)
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+  cook          User        @relation(fields: [cookId], references: [id], onDelete: Cascade)
+  cookId        String
+  swaps         Swap[]
+  ratings       Rating[]
 
-  cook         User         @relation(fields: [cookId], references: [id])
-  cookId       String
-  swaps        Swap[]
-  ratings      Rating[]
-
-  @@index([cookId, status])
-  @@index([status, pickupTo])
+  @@index([cookId])
+  @@index([status])
+  @@index([category])
+  @@index([city])
 }
 
 model Swap {
-  id           String     @id @default(cuid())
-  type         SwapType
-  status       SwapStatus @default(PENDING)
-  creditAmount Float      @default(0)
-  moneyAmount  Float?
-  currency     String?
-  message      String?
-  confirmedAt  DateTime?
-  pickedUpAt   DateTime?
-      autoCompleteAt DateTime?
-        reminderSentAt DateTime?
-  cancelledAt  DateTime?
-  cancelReason String?
-  // Latest buyer location, updated by POST /api/swaps/[id]/location.
-  // Socket.IO live push was removed, so the cook polls GET on this route
-  // instead (see app/swaps/[id]/track/page.tsx). Nullable — no location
-  // has been shared yet until the buyer broadcasts.
-  buyerLat       Float?
-  buyerLng       Float?
-  buyerLocationAt DateTime?
-  createdAt    DateTime   @default(now())
-  updatedAt    DateTime   @updatedAt
+  id                String     @id @default(cuid())
+  status            SwapStatus @default(PENDING)
+  offeredDishId     String?
+  offeredDishTitle  String?
+  offeredDishImage  String?
+  offeredCredits    Float      @default(0)
+  message           String?
+  createdAt         DateTime   @default(now())
+  updatedAt         DateTime   @updatedAt
+  dish              Dish       @relation(fields: [dishId], references: [id], onDelete: Cascade)
+  dishId            String
+  buyer             User       @relation("BuyerSwaps", fields: [buyerId], references: [id], onDelete: Cascade)
+  buyerId           String
+  cook              User       @relation("CookSwaps", fields: [cookId], references: [id], onDelete: Cascade)
+  cookId            String
 
-  dish         Dish         @relation(fields: [dishId], references: [id])
-  dishId       String
-  buyer        User         @relation("BuyerSwaps", fields: [buyerId], references: [id])
-  buyerId      String
-  cook         User         @relation("CookSwaps", fields: [cookId], references: [id])
-  cookId       String
-  rating       Rating?
-  notification Notification[]
-  chatMessages ChatMessage[]
-
-  @@index([buyerId, status])
-  @@index([cookId, status])
-  @@index([dishId, status])
+  @@index([dishId])
+  @@index([buyerId])
+  @@index([cookId])
 }
 
 model CreditTransaction {
-  id            String     @id @default(cuid())
-  amount        Float
-  type          CreditType
-  description   String
-  balanceBefore Float
-  balanceAfter  Float
-  swapId        String?
-  createdAt     DateTime   @default(now())
+  id          String              @id @default(cuid())
+  type        CreditTransactionType
+  amount      Float
+  description String?
+  createdAt   DateTime            @default(now())
+  user        User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId      String
 
-  user   User   @relation(fields: [userId], references: [id])
-  userId String
-
-  @@index([userId, createdAt])
+  @@index([userId])
 }
 
 model Rating {
   id        String   @id @default(cuid())
-  score     Int
+  value     Int
   comment   String?
   createdAt DateTime @default(now())
+  dish      Dish     @relation(fields: [dishId], references: [id], onDelete: Cascade)
+  dishId    String
+  rater     User     @relation("RatingsGiven", fields: [raterId], references: [id], onDelete: Cascade)
+  raterId   String
+  cook      User     @relation("RatingsReceived", fields: [cookId], references: [id], onDelete: Cascade)
+  cookId    String
 
-  rater   User   @relation("RatingsGiven", fields: [raterId], references: [id])
-  raterId String
-  rated   User   @relation("RatingsReceived", fields: [ratedId], references: [id])
-  ratedId String
-  dish    Dish?  @relation(fields: [dishId], references: [id])
-  dishId  String?
-  swap    Swap?  @relation(fields: [swapId], references: [id])
-  swapId  String? @unique
+  @@unique([dishId, raterId])
+  @@index([dishId])
+  @@index([cookId])
 }
 
 model Notification {
-  id        String   @id @default(cuid())
-  type      String
+  id        String           @id @default(cuid())
+  type      NotificationType
   title     String
-  body      String
-  data      Json?
-  read      Boolean  @default(false)
-  createdAt DateTime @default(now())
+  message   String
+  data      String?
+  isRead    Boolean          @default(false)
+  createdAt DateTime         @default(now())
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId    String
 
-  user   User   @relation(fields: [userId], references: [id])
-  userId String
-  swap   Swap?  @relation(fields: [swapId], references: [id])
-  swapId String?
-
-  @@index([userId, read])
+  @@index([userId])
+  @@index([isRead])
 }
 
 model ChatMessage {
   id        String   @id @default(cuid())
   text      String
   createdAt DateTime @default(now())
+  swapId    String
+  sender    User     @relation(fields: [senderId], references: [id], onDelete: Cascade)
+  senderId  String
 
-  swap     Swap   @relation(fields: [swapId], references: [id])
-  swapId   String
-  sender   User   @relation(fields: [senderId], references: [id])
-  senderId String
-
-  @@index([swapId, createdAt])
+  @@index([swapId])
 }
 
 enum Role {
   COOK
-  BUYER
-  MODERATOR
+  EATER
   ADMIN
 }
 
@@ -223,15 +196,6 @@ enum AuthProvider {
   PHONE
   GOOGLE
   FACEBOOK
-}
-
-enum DishStatus {
-  AVAILABLE
-  RESERVED
-  PICKED_UP
-  COMPLETED
-  CANCELLED
-  EXPIRED
 }
 
 enum DishCategory {
@@ -247,28 +211,35 @@ enum DishCategory {
   OTHER
 }
 
-enum SwapType {
-  DIRECT
-  CREDITS
-  FREE
-  MONEY
+enum DishStatus {
+  AVAILABLE
+  RESERVED
+  PICKED_UP
+  COMPLETED
 }
 
 enum SwapStatus {
   PENDING
-  CONFIRMED
-  PICKED_UP
+  ACCEPTED
+  DECLINED
   COMPLETED
   CANCELLED
-  DISPUTED
 }
 
-enum CreditType {
-  EARNED
-  SPENT
-  PURCHASED
-  DONATED
-  BONUS
-  REFERRAL
+enum CreditTransactionType {
+  EARN
+  SPEND
   REFUND
+  BONUS
+  PURCHASE
+}
+
+enum NotificationType {
+  SWAP_REQUEST
+  SWAP_ACCEPTED
+  SWAP_DECLINED
+  SWAP_COMPLETED
+  MESSAGE
+  RATING
+  SYSTEM
 }

@@ -10,7 +10,7 @@ const PHOTOS = [
 describe("DishGallery", () => {
   it("shows the first photo large and the rest as thumbnails", () => {
     render(<DishGallery dish={{ image: PHOTOS[0], images: PHOTOS }} title="Biryani" />);
-    expect(screen.getAllByAltText("Biryani photo 1 of 3")).toHaveLength(2);
+    expect(screen.getByAltText("Biryani photo 1 of 3")).toBeInTheDocument();
     expect(screen.getByLabelText("View photo 2")).toBeInTheDocument();
     expect(screen.getByLabelText("View photo 3")).toBeInTheDocument();
     expect(screen.getAllByAltText(/Biryani photo/)).toHaveLength(4);
@@ -19,7 +19,7 @@ describe("DishGallery", () => {
   it("switches the main photo when a thumbnail is clicked", () => {
     render(<DishGallery dish={{ image: PHOTOS[0], images: PHOTOS }} title="Biryani" />);
     fireEvent.click(screen.getByLabelText("View photo 3"));
-    expect(screen.getAllByAltText("Biryani photo 3 of 3")).toHaveLength(2);
+    expect(screen.getByAltText("Biryani photo 3 of 3")).toBeInTheDocument();
   });
 
   it("shows a single legacy photo with no thumbnails", () => {

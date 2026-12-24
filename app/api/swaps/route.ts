@@ -3,6 +3,7 @@ import { prisma } from "@/lib/db";
 import type { Prisma } from "@prisma/client";
 import { getAuthUser, unauthorized, success, serverError, badRequest } from "@/lib/middleware";
 import { rateLimit } from "@/lib/ratelimit";
+import { validateDirectSwapOffer } from "@/lib/direct-swap";
 
 // MONEY is deliberately excluded: no payment processing is integrated, so
 // a money swap can never be settled. It is rejected, not silently accepted.
@@ -113,14 +114,14 @@ export async function POST(req: NextRequest) {
     // A direct swap must offer one of the requester's own dishes in return.
     let offeredDishIdForSwap: string | null = null;
     if (type === "DIRECT") {
-      if (!offeredDishId) return badRequest("Choose one of your dishes to offer in return for a direct swap");
-      const offeredDish = await prisma.dish.findUnique({ where: { id: offeredDishId } });
-      if (!offeredDish) return badRequest("The dish you offered could not be found");
-      if (offeredDish.cookId !== user.id) return badRequest("You can only offer one of your own dishes in a direct swap");
-      if (offeredDish.id === dishId) return badRequest("You cannot offer the same dish you are requesting");
-      if (offeredDish.status !== "AVAILABLE") return badRequest("The dish you offered is no longer available");
-      if (!offeredDish.isSwappable) return badRequest("The dish you offered is not available for direct swap");
-      offeredDishIdForSwap = offeredDish.id;
+      const offeredDish = offeredDishId ? await prisma.dish.findUnique({ where: { id: offeredDishId } }) : null;
+      const offerError = validateDirectSwapOffer({ offeredDishId, offeredDish, requestedDishId: dishId, requesterId: user.id });
+      if (offerError) return badRequest(offerError);
+      offeredDishIdForSwap = offeredDishId;
+      // The offered dish must be the requester's own (not the dish being
+      // requested), AVAILABLE and swappable. Those checks live in
+      // validateDirectSwapOffer (lib/direct-swap.ts), covered by
+      // __tests__/lib/direct-swap.test.ts.
     }
     if (type === "FREE" && !dish.isFree) {
       return badRequest("This dish is not free");

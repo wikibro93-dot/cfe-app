@@ -36,54 +36,85 @@ export default function SwapDetailsPage() {
   const { data: swap, isLoading } = useQuery({
     queryKey: ["swap", swapId],
     queryFn: async () => {
-      // Auth is the httpOnly cookie — no token header is sent.
-      const res = await fetch(`/api/swaps/${swapId}`, { credentials: "same-origin" });
-      if (!res.ok) throw new Error("Failed to load swap");
+      const res = await fetch(`/api/swaps/${swapId}`);
+      if (!res.ok) {
+        throw new Error("Failed to fetch swap");
+      }
       return res.json();
     },
-    enabled: !!swapId && !!user,
+    enabled: !!swapId,
   });
 
-  const [loadingAction, setLoadingAction] = useState<string | null>(null);
+  const [actionLoading, setActionLoading] = useState<string | null>(null);
+  const [showReportDialog, setShowReportDialog] = useState(false);
+  const [reportReason, setReportReason] = useState("");
+  const [showChat, setShowChat] = useState(false);
 
-  const handleAction = async (action: string, data?: any) => {
-    if (!swap) return;
-    setLoadingAction(action);
-
+  const handleSwapAction = async (action: string) => {
+    setActionLoading(action);
     try {
       const res = await fetch(`/api/swaps/${swapId}`, {
         method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        credentials: "same-origin",
-        body: JSON.stringify({ action, ...data }),
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
       });
 
-      const result = await res.json();
-      if (!res.ok) throw new Error(result.message || "Action failed");
+      if (!res.ok) {
+        const data = await res.json();
+        throw new Error(data.error || "Failed to update swap");
+      }
 
-      toast.success(result.message || "Action completed successfully");
-      // P3(c): router.refresh() alone does not invalidate the react-query
-      // cache this page reads from, so after a pickup the badge stayed
-      // "Confirmed" and "Confirm Pickup" stayed clickable. Invalidate the
-      // swap (and the list) so the new status renders immediately.
-      router.refresh();
-      await queryClient.invalidateQueries({ queryKey: ["swap", swapId] });
+      const data = await res.json();
+      toast.success(data.message || "Swap updated successfully");
+      queryClient.invalidateQueries({ queryKey: ["swap", swapId] });
       queryClient.invalidateQueries({ queryKey: ["swaps"] });
-    } catch (err: any) {
-      toast.error(err.message || "Failed to complete action");
+      queryClient.invalidateQueries({ queryKey: ["user"] });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed to update swap");
     } finally {
-      setLoadingAction(null);
+      setActionLoading(null);
+    }
+  };
+
+  const handleReport = async () => {
+    if (!reportReason.trim()) {
+      toast.error("Please provide a reason for reporting");
+      return;
+    }
+
+    setActionLoading("report");
+    try {
+      const res = await fetch(`/api/swaps/${swapId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "report", reason: reportReason }),
+      });
+
+      if (!res.ok) {
+        const data = await res.json();
+        throw new Error(data.error || "Failed to report swap");
+      }
+
+      toast.success("Swap reported. Our team will review it.");
+      setShowReportDialog(false);
+      setReportReason("");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed to report swap");
+    } finally {
+      setActionLoading(null);
     }
   };
 
   if (isLoading) {
     return (
-      <div>
-        <Header title="Swap Details" />
-        <div className="flex justify-center items-center py-20">
-          <Loader2 size={32} className="animate-spin text-green-600" />
+      <div className="min-h-screen bg-stone-50 dark:bg-stone-900">
+        <Header />
+        <div className="max-w-3xl mx-auto px-4 py-6">
+          <div className="animate-pulse space-y-4">
+            <div className="h-8 bg-stone-200 dark:bg-stone-800 rounded w-1/3" />
+            <div className="h-48 bg-stone-200 dark:bg-stone-800 rounded-2xl" />
+            <div className="h-32 bg-stone-200 dark:bg-stone-800 rounded-2xl" />
+          </div>
         </div>
       </div>
     );
@@ -91,266 +122,271 @@ export default function SwapDetailsPage() {
 
   if (!swap) {
     return (
-      <div>
-        <Header title="Swap Details" />
-        <div className="flex justify-center items-center py-20">
-          <div className="text-center">
-            <X size={48} className="text-stone-300 mx-auto mb-4" />
-            <h3 className="font-bold text-stone-700 mb-2">Swap not found</h3>
-            <p className="text-sm text-stone-500">This swap may have been deleted or you don&apos;t have access to it.</p>
-            <Button className="mt-4" onClick={() => router.push("/swaps")}>
-              Back to Swaps
-            </Button>
-          </div>
+      <div className="min-h-screen bg-stone-50 dark:bg-stone-900">
+        <Header />
+        <div className="max-w-3xl mx-auto px-4 py-6 text-center">
+          <p className="text-stone-600 dark:text-stone-400">Swap not found</p>
+          <Button onClick={() => router.push("/swaps")} className="mt-4">
+            Back to Swaps
+          </Button>
         </div>
       </div>
     );
   }
 
-  const isBuyer = user?.id === swap.buyer.id;
-  const isCook = user?.id === swap.cook.id;
-  const canConfirm = isCook && swap.status === "PENDING";
-  const canPickup = (isBuyer || isCook) && swap.status === "CONFIRMED";
-  const canCancel = (isBuyer || isCook) && ["PENDING", "CONFIRMED"].includes(swap.status);
-  // Rating opens only once the buyer has had time to try the food:
-  // 24 hours after pickup, when the rating reminder is sent.
-  const ratingDue = isRatingDue(swap.pickedUpAt);
-  const canRate = isBuyer && swap.status === "PICKED_UP" && !swap.rating && ratingDue;
+  const isBuyer = user?.id === swap.buyerId;
+  const isCook = user?.id === swap.dish.cookId;
+  const otherUser = isBuyer ? swap.dish.cook : swap.buyer;
+  const whatsappUrl = buildWhatsAppUrl(swap);
+  const showWhatsApp = shouldShowWhatsAppButton(swap);
+  const ratingDue = isRatingDue(swap);
+  const canRate = isBuyer && swap.status === "COMPLETED" && !swap.rating && ratingDue;
 
-  const getStatusBadge = () => {
-    switch (swap.status) {
-      case "PENDING":
-        return { color: "bg-amber-100 text-amber-700", icon: "⏳", label: "Pending" };
-      case "CONFIRMED":
-        return { color: "bg-blue-100 text-blue-700", icon: "✅", label: "Confirmed" };
-      case "PICKED_UP":
-        return { color: "bg-purple-100 text-purple-700", icon: "📦", label: "Picked Up" };
-      case "COMPLETED":
-        return { color: "bg-green-100 text-green-700", icon: "⭐", label: "Completed" };
-      case "CANCELLED":
-        return { color: "bg-red-100 text-red-700", icon: "❌", label: "Cancelled" };
-      case "DISPUTED":
-        return { color: "bg-orange-100 text-orange-700", icon: "⚠️", label: "Disputed" };
-      default:
-        return { color: "bg-stone-100 text-stone-700", icon: "❓", label: "Unknown" };
-    }
-  };
-
-  const statusBadge = getStatusBadge();
-  const isParticipant = isBuyer || isCook;
-  const otherParty = isBuyer ? swap.cook : swap.buyer;
-  const otherPartyLabel = isBuyer ? "Cook" : "Buyer";
-  // WhatsApp pickup chat with the other party — only once the swap is
-  // CONFIRMED (or later), and only for the two participants.
-  const whatsappUrl = shouldShowWhatsAppButton({ status: swap.status, isParticipant })
-    ? buildWhatsAppUrl(otherParty?.phone, swap.dish.title)
-    : null;
+  const statusColor = {
+    PENDING: "bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300",
+    ACCEPTED: "bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300",
+    PICKED_UP: "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300",
+    COMPLETED: "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300",
+    CANCELLED: "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300",
+    DISPUTED: "bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-300",
+  }[swap.status] || "bg-stone-100 text-stone-600";
 
   return (
-    <div>
-      <Header title="Swap Details" />
-
-      <div className="px-4 py-6 space-y-6">
-        {/* Status Badge */}
-        <div className={`inline-flex items-center gap-2 px-4 py-2 rounded-full ${statusBadge.color}`}>
-          <span className="text-lg">{statusBadge.icon}</span>
-          <span className="font-bold text-sm">{statusBadge.label}</span>
+    <div className="min-h-screen bg-stone-50 dark:bg-stone-900 pb-24">
+      <Header />
+      <main className="max-w-3xl mx-auto px-4 py-6 space-y-4">
+        {/* Header */}
+        <div className="flex items-center gap-3">
+          <button
+            onClick={() => router.back()}
+            className="p-2 hover:bg-stone-100 dark:hover:bg-stone-800 rounded-full"
+            aria-label="Go back"
+          >
+            ←
+          </button>
+          <div>
+            <h1 className="text-xl font-bold text-stone-900 dark:text-white">Swap Details</h1>
+            <p className="text-sm text-stone-500 dark:text-stone-400">
+              {swap.dish.title} · {swap.status}
+            </p>
+          </div>
         </div>
 
-        {/* Dish Information */}
-        <div className="bg-white rounded-2xl border border-stone-100 p-4">
-          <div className="flex items-start gap-4">
-            {swap.dish.image && (
-              <img
-                src={swap.dish.image}
-                alt={swap.dish.title}
-                className="w-24 h-24 rounded-xl object-cover"
-              />
-            )}
-            <div className="flex-1">
-              <h3 className="font-bold text-stone-800 text-lg">{swap.dish.title}</h3>
-              <p className="text-sm text-stone-600 mt-1">{swap.dish.description}</p>
-              <div className="flex items-center gap-4 mt-2">
-                <div className="flex items-center gap-1 text-xs text-stone-500">
-                  <MapPin size={14} />
-                  <span>{swap.dish.city}, {swap.dish.country}</span>
-                </div>
-                <div className="flex items-center gap-1 text-xs text-stone-500">
-                  <Calendar size={14} />
-                  <span>{formatPickupDayLabel(swap.dish.pickupFrom) + ", " + formatPickupTime(swap.dish.pickupFrom)}</span>
-                </div>
+        {/* Status Banner */}
+        <div className={`rounded-2xl p-4 ${statusColor}`}>
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="font-bold">
+                {swap.status === "PENDING" && "⏳ Waiting for cook to accept"}
+                {swap.status === "ACCEPTED" && "✅ Accepted — ready for pickup"}
+                {swap.status === "PICKED_UP" && "📦 Picked up"}
+                {swap.status === "COMPLETED" && "⭐ Completed"}
+                {swap.status === "CANCELLED" && "❌ Cancelled"}
+                {swap.status === "DISPUTED" && "⚠️ Under review"}
+              </p>
+              <p className="text-sm opacity-80">
+                {swap.status === "PENDING" && "The cook will review your request soon."}
+                {swap.status === "ACCEPTED" && "Head to the pickup location during the pickup window."}
+                {swap.status === "PICKED_UP" && "Enjoy your meal! The swap will complete shortly."}
+                {swap.status === "COMPLETED" && "Swap completed successfully."}
+                {swap.status === "CANCELLED" && "This swap was cancelled."}
+                {swap.status === "DISPUTED" && "This swap is being reviewed by our team."}
+              </p>
+            </div>
+            <span className="text-3xl">{swap.status === "COMPLETED" ? "🎉" : "📋"}</span>
+          </div>
+        </div>
+
+        {/* Dish Info */}
+        <div className="bg-white dark:bg-stone-800 rounded-2xl border border-stone-100 dark:border-stone-700 overflow-hidden shadow-sm">
+          <div className="flex gap-4 p-4">
+            {swap.dish.image ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={swap.dish.image} alt={swap.dish.title} className="w-24 h-24 rounded-xl object-cover shrink-0" />
+            ) : (
+              <div className="w-24 h-24 rounded-xl bg-green-50 dark:bg-green-900/20 flex items-center justify-center text-4xl shrink-0">
+                🍛
               </div>
+            )}
+            <div className="flex-1 min-w-0">
+              <h2 className="font-bold text-stone-900 dark:text-white text-lg">{swap.dish.title}</h2>
+              <p className="text-sm text-stone-500 dark:text-stone-400 line-clamp-2">{swap.dish.description}</p>
+              <div className="flex items-center gap-3 mt-2 text-sm text-stone-600 dark:text-stone-300">
+                <span className="font-bold text-green-600">{swap.dish.isFree ? "Free" : `${swap.creditsUsed} credits`}</span>
+                <span>·</span>
+                <span>{swap.dish.servings} servings</span>
+                <span>·</span>
+                <span>{swap.dish.city}</span>
+              </div>
+              <Link href={`/dish/${swap.dish.id}`} className="text-sm text-green-600 font-medium hover:underline mt-1 inline-block">
+                View dish →
+              </Link>
             </div>
           </div>
-          {swap.dish.latitude && swap.dish.longitude && (
-            <div className="mt-3">
-              <ShareWhatsAppLocation
-                latitude={swap.dish.latitude}
-                longitude={swap.dish.longitude}
-                title={swap.dish.title}
-                address={swap.dish.address}
-              />
-            </div>
-          )}
         </div>
 
         {/* Participants */}
-        <div className="grid grid-cols-2 gap-3">
-          <div className="bg-white rounded-2xl border border-stone-100 p-4">
-            <p className="text-xs font-semibold text-stone-500 mb-2">BUYER</p>
+        <div className="bg-white dark:bg-stone-800 rounded-2xl border border-stone-100 dark:border-stone-700 p-4 shadow-sm">
+          <h2 className="font-bold text-stone-900 dark:text-white mb-3">People</h2>
+          <div className="space-y-3">
             <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-full bg-green-100 flex items-center justify-center text-green-700 font-bold">
-                {swap.buyer.name[0].toUpperCase()}
+              <div className="w-10 h-10 rounded-full bg-green-100 dark:bg-green-900/30 flex items-center justify-center text-lg font-bold text-green-700 dark:text-green-300">
+                {swap.dish.cook.name[0].toUpperCase()}
               </div>
-              <div>
-                <p className="font-bold text-stone-800 text-sm">{swap.buyer.name}</p>
-                <p className="text-xs text-stone-500">
-                  {swap.buyer.totalSwaps} swaps
-                </p>
+              <div className="flex-1">
+                <p className="font-medium text-stone-900 dark:text-white">{swap.dish.cook.name} {isCook && "(You)"}</p>
+                <p className="text-sm text-stone-500 dark:text-stone-400">Cook {swap.dish.cook.isVerifiedCook && "✓ Verified"}</p>
               </div>
             </div>
-          </div>
-          <div className="bg-white rounded-2xl border border-stone-100 p-4">
-            <p className="text-xs font-semibold text-stone-500 mb-2">COOK</p>
             <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-full bg-blue-100 flex items-center justify-center text-blue-700 font-bold">
-                {swap.cook.name[0].toUpperCase()}
+              <div className="w-10 h-10 rounded-full bg-blue-100 dark:bg-blue-900/30 flex items-center justify-center text-lg font-bold text-blue-700 dark:text-blue-300">
+                {swap.buyer.name[0].toUpperCase()}
               </div>
-              <div>
-                <p className="font-bold text-stone-800 text-sm">{swap.cook.name}</p>
-                <p className="text-xs text-stone-500">
-                  {swap.cook.totalSwaps} swaps
-                </p>
+              <div className="flex-1">
+                <p className="font-medium text-stone-900 dark:text-white">{swap.buyer.name} {isBuyer && "(You)"}</p>
+                <p className="text-sm text-stone-500 dark:text-stone-400">Buyer</p>
               </div>
             </div>
           </div>
         </div>
 
         {/* Swap Details */}
-        <div className="bg-white rounded-2xl border border-stone-100 p-4 space-y-3">
-          <h4 className="font-bold text-stone-800 mb-2">Swap Details</h4>
-          <div className="grid grid-cols-2 gap-4 text-sm">
-            <div>
-              <p className="text-stone-500">Type</p>
-              <p className="font-semibold text-stone-800">{swap.type}</p>
+        <div className="bg-white dark:bg-stone-800 rounded-2xl border border-stone-100 dark:border-stone-700 p-4 shadow-sm">
+          <h2 className="font-bold text-stone-900 dark:text-white mb-3">Swap Details</h2>
+          <div className="divide-y divide-stone-100 dark:divide-stone-700">
+            <div className="flex justify-between py-2">
+              <span className="text-sm text-stone-500">Pickup Time</span>
+              <span className="text-sm font-medium text-stone-900 dark:text-white">
+                {formatPickupDayLabel(swap.dish.pickupFrom)} {formatPickupTime(swap.dish.pickupFrom, swap.dish.pickupTo)}
+              </span>
             </div>
-            <div>
-              <p className="text-stone-500">Credits</p>
-              <p className="font-semibold text-stone-800">{swap.creditAmount}</p>
+            <div className="flex justify-between py-2">
+              <span className="text-sm text-stone-500">Pickup Address</span>
+              <span className="text-sm font-medium text-stone-900 dark:text-white text-right max-w-[60%]">{swap.dish.address || swap.dish.city}</span>
             </div>
-            <div>
-              <p className="text-stone-500">Created</p>
-              <p className="font-semibold text-stone-800">
-                {formatDistanceToNow(new Date(swap.createdAt), { addSuffix: true })}
-              </p>
+            <div className="flex justify-between py-2">
+              <span className="text-sm text-stone-500">Credits Used</span>
+              <span className="text-sm font-medium text-stone-900 dark:text-white">{swap.creditsUsed} credits</span>
             </div>
-            {swap.confirmedAt && (
-              <div>
-                <p className="text-stone-500">Confirmed</p>
-                <p className="font-semibold text-stone-800">
-                  {formatDistanceToNow(new Date(swap.confirmedAt), { addSuffix: true })}
-                </p>
-              </div>
-            )}
-            {swap.pickedUpAt && (
-              <div>
-                <p className="text-stone-500">Picked Up</p>
-                <p className="font-semibold text-stone-800">
-                  {formatDistanceToNow(new Date(swap.pickedUpAt), { addSuffix: true })}
-                </p>
-              </div>
-            )}
+            <div className="flex justify-between py-2">
+              <span className="text-sm text-stone-500">Created</span>
+              <span className="text-sm font-medium text-stone-900 dark:text-white">{new Date(swap.createdAt).toLocaleDateString()}</span>
+            </div>
           </div>
-          {swap.message && (
-            <div className="pt-2 border-t border-stone-100">
-              <p className="text-stone-500 text-xs mb-1">Message</p>
-              <p className="text-sm text-stone-700 italic">{swap.message}</p>
+        </div>
+
+        {/* Rating (given by the buyer after pickup) */}
+        {swap.rating && (
+          <div className="bg-white dark:bg-stone-800 rounded-2xl border border-amber-100 dark:border-amber-900/40 p-4 shadow-sm">
+            <h2 className="font-bold text-stone-900 dark:text-white mb-2">Rating</h2>
+            <div className="flex items-center gap-1" aria-label={`Rated ${swap.rating.rating} out of 5 stars`}>
+              {[1, 2, 3, 4, 5].map((i) => (
+                <Star
+                  key={i}
+                  size={20}
+                  className={i <= swap.rating.rating ? "fill-amber-400 text-amber-400" : "text-stone-300 dark:text-stone-600"}
+                />
+              ))}
+              <span className="ml-2 text-sm font-bold text-stone-900 dark:text-white">{swap.rating.rating}/5</span>
             </div>
-          )}
-        </div>
-
-        {/* Actions */}
-        <div className="space-y-3">
-          {canConfirm && (
-            <Button
-              fullWidth
-              onClick={() => handleAction("confirm")}
-              loading={loadingAction === "confirm"}
-            >
-              <Check size={18} className="mr-2" />
-              Confirm Swap
-            </Button>
-          )}
-          {canPickup && (
-            <Button
-              fullWidth
-              onClick={() => handleAction("pickup")}
-              loading={loadingAction === "pickup"}
-            >
-              <Check size={18} className="mr-2" />
-              Confirm Pickup
-            </Button>
-          )}
-          {canCancel && (
-            <Button
-              variant="outline"
-              fullWidth
-              onClick={() => {
-                const reason = prompt("Reason for cancellation (optional):");
-                if (reason !== null) {
-                  handleAction("cancel", { cancelReason: reason });
-                }
-              }}
-              loading={loadingAction === "cancel"}
-            >
-              <X size={18} className="mr-2" />
-              Cancel Swap
-            </Button>
-          )}
-          {isBuyer && swap.status === "PICKED_UP" && !swap.rating && !ratingDue && (
-            <p className="rounded-2xl border border-stone-100 bg-white p-4 text-sm text-stone-600">
-              {"🍽️ Picked up! Rate it after you've tried it — we'll remind you tomorrow."}
-            </p>
-          )}
-          {canRate && (
-            <Link href={`/swaps/${swap.id}/rate`}>
-              <Button fullWidth>
-                <Star size={18} className="mr-2" />
-                Rate Swap
-              </Button>
-            </Link>
-          )}
-        </div>
-
-        {/* WhatsApp pickup coordination — participants only, once confirmed */}
-        {shouldShowWhatsAppButton({ status: swap.status, isParticipant }) && (
-          <div className="bg-white rounded-2xl border border-stone-100 p-4">
-            {whatsappUrl ? (
-              <a
-                href={whatsappUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 rounded-full bg-[#25D366] px-4 py-2 text-sm font-bold text-white hover:bg-[#1eb856]"
-              >
-                <MessageSquare size={16} />
-                Chat on WhatsApp
-              </a>
-            ) : (
-              <p className="text-sm text-stone-500">
-                {otherPartyLabel} hasn&apos;t added a WhatsApp number yet
-              </p>
+            {swap.rating.comment && (
+              <p className="mt-2 text-sm text-stone-600 dark:text-stone-300">&quot;{swap.rating.comment}&quot;</p>
             )}
+            <p className="mt-1 text-xs text-stone-400">
+              Rated by {swap.rating.raterId === swap.buyer.id ? swap.buyer.name : swap.dish.cook.name}
+            </p>
           </div>
         )}
 
-        {/* Chat */}
-        <div className="bg-white rounded-2xl border border-stone-100 overflow-hidden">
-          <ChatBubble
-            swapId={swapId}
-            otherUser={isBuyer ? swap.cook : swap.buyer}
-          />
+        {/* Actions */}
+        <div className="bg-white dark:bg-stone-800 rounded-2xl border border-stone-100 dark:border-stone-700 p-4 shadow-sm space-y-2">
+          <h2 className="font-bold text-stone-900 dark:text-white mb-3">Actions</h2>
+
+          {(swap.status === "PENDING" || swap.status === "ACCEPTED") && (
+            <div className="flex gap-2">
+              <Button onClick={() => setShowChat(true)} className="flex-1" variant="outline">
+                <MessageSquare size={16} className="mr-2" /> Chat with {otherUser.name.split(" ")[0]}
+              </Button>
+              {showWhatsApp && whatsappUrl && (
+                <ShareWhatsAppLocation swap={swap} whatsappUrl={whatsappUrl} />
+              )}
+            </div>
+          )}
+
+          {isCook && swap.status === "PENDING" && (
+            <div className="flex gap-2">
+              <Button
+                onClick={() => handleSwapAction("accept")}
+                disabled={actionLoading !== null}
+                className="flex-1 bg-green-600 hover:bg-green-700"
+              >
+                {actionLoading === "accept" ? <Loader2 size={16} className="animate-spin" /> : <Check size={16} className="mr-1" />}
+                Accept
+              </Button>
+              <Button onClick={() => handleSwapAction("reject")} disabled={actionLoading !== null} className="flex-1" variant="outline">
+                {actionLoading === "reject" ? <Loader2 size={16} className="animate-spin" /> : <X size={16} className="mr-1" />}
+                Decline
+              </Button>
+            </div>
+          )}
+
+          {isBuyer && swap.status === "ACCEPTED" && (
+            <Button onClick={() => handleSwapAction("confirm_pickup")} disabled={actionLoading !== null} className="w-full bg-green-600 hover:bg-green-700">
+              {actionLoading === "confirm_pickup" ? <Loader2 size={16} className="animate-spin mr-2" /> : <Check size={16} className="mr-2" />}
+              Confirm Pickup
+            </Button>
+          )}
+
+          {canRate && (
+            <Button onClick={() => router.push(`/swaps/${swap.id}/rate`)} className="w-full bg-amber-500 hover:bg-amber-600">
+              <Star size={16} className="mr-2" /> Rate Swap
+            </Button>
+          )}
+
+          {swap.status === "PENDING" && (
+            <Button onClick={() => handleSwapAction("cancel")} disabled={actionLoading !== null} className="w-full" variant="outline">
+              Cancel Swap
+            </Button>
+          )}
+
+          <Button onClick={() => setShowReportDialog(true)} className="w-full" variant="outline">
+            Report Issue
+          </Button>
         </div>
-      </div>
+
+        {/* Report Dialog */}
+        {showReportDialog && (
+          <div className="fixed inset-0 bg-black/50 flex items-end justify-center z-50 p-4">
+            <div className="bg-white dark:bg-stone-800 rounded-2xl p-4 w-full max-w-md space-y-3">
+              <h3 className="font-bold text-stone-900 dark:text-white">Report this swap</h3>
+              <textarea
+                value={reportReason}
+                onChange={(e) => setReportReason(e.target.value)}
+                placeholder="What went wrong?"
+                className="w-full border border-stone-200 dark:border-stone-700 rounded-xl p-3 text-sm bg-white dark:bg-stone-900 text-stone-900 dark:text-white"
+                rows={3}
+              />
+              <div className="flex gap-2">
+                <Button onClick={handleReport} disabled={actionLoading === "report"} className="flex-1 bg-red-600 hover:bg-red-700">
+                  {actionLoading === "report" ? "Reporting..." : "Submit Report"}
+                </Button>
+                <Button onClick={() => setShowReportDialog(false)} variant="outline" className="flex-1">
+                  Cancel
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
+      </main>
+
+      {showChat && (
+        <ChatBubble
+          swapId={swap.id}
+          otherUserName={otherUser.name}
+          otherUserId={otherUser.id}
+          onClose={() => setShowChat(false)}
+        />
+      )}
     </div>
   );
 }

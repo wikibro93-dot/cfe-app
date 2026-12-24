@@ -18,6 +18,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       where: { id },
       include: {
         dish: true,
+        offeredDish: true,
         buyer: { select: { id: true, name: true, avatar: true, phone: true } },
         cook: { select: { id: true, name: true, avatar: true, phone: true } },
         rating: true,
@@ -58,6 +59,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         // Only cook can confirm
         if (swap.cookId !== user.id) return forbidden();
         if (swap.status !== "PENDING") return badRequest("Swap is not pending");
+      // A direct swap with no dish offered in return can never be confirmed.
+      if (swap.type === "DIRECT" && !swap.offeredDishId) return badRequest("Direct swap has no dish offered in return — it cannot be confirmed");
 
         await prisma.swap.update({
           where: { id },

@@ -3,6 +3,9 @@ import {
   isValidWhatsAppNumber,
   buildWhatsAppUrl,
   shouldShowWhatsAppButton,
+  getWhatsAppCountryCode,
+  splitWhatsAppNumber,
+  combineWhatsAppNumber,
 } from "@/lib/whatsapp";
 
 describe("normalizeWhatsAppNumber", () => {
@@ -86,3 +89,75 @@ describe("shouldShowWhatsAppButton", () => {
     ).toBe(false);
   });
 });
+
+describe("getWhatsAppCountryCode", () => {
+  it("returns 92 for Pakistan", () => {
+    expect(getWhatsAppCountryCode("Pakistan")).toBe("92");
+    expect(getWhatsAppCountryCode("pakistan")).toBe("92");
+  });
+
+  it("defaults to 92 when the country is missing or unknown", () => {
+    expect(getWhatsAppCountryCode()).toBe("92");
+    expect(getWhatsAppCountryCode(null)).toBe("92");
+    expect(getWhatsAppCountryCode("")).toBe("92");
+    expect(getWhatsAppCountryCode("Atlantis")).toBe("92");
+  });
+
+  it("returns the saved country's code for other countries", () => {
+    expect(getWhatsAppCountryCode("United States")).toBe("1");
+    expect(getWhatsAppCountryCode("United Kingdom")).toBe("44");
+    expect(getWhatsAppCountryCode("India")).toBe("91");
+  });
+});
+
+describe("splitWhatsAppNumber", () => {
+  it("splits a stored Pakistani number into code 92 and the national number", () => {
+    expect(splitWhatsAppNumber("923001234567", "Pakistan")).toEqual({
+      countryCode: "92",
+      nationalNumber: "3001234567",
+    });
+    expect(splitWhatsAppNumber("03001234567", "Pakistan")).toEqual({
+      countryCode: "92",
+      nationalNumber: "3001234567",
+    });
+  });
+
+  it("keeps an existing foreign code instead of forcing +92", () => {
+    expect(splitWhatsAppNumber("+13001234567", "Pakistan")).toEqual({
+      countryCode: "1",
+      nationalNumber: "3001234567",
+    });
+  });
+
+  it("defaults to the country code with an empty national number when nothing is stored", () => {
+    expect(splitWhatsAppNumber(null, "Pakistan")).toEqual({
+      countryCode: "92",
+      nationalNumber: "",
+    });
+    expect(splitWhatsAppNumber("", "United Kingdom")).toEqual({
+      countryCode: "44",
+      nationalNumber: "",
+    });
+  });
+});
+
+describe("combineWhatsAppNumber", () => {
+  it("prefixes the national number with the country code", () => {
+    expect(combineWhatsAppNumber("92", "3001234567")).toBe("923001234567");
+  });
+
+  it("never doubles the code when the user pastes a full number", () => {
+    expect(combineWhatsAppNumber("92", "923001234567")).toBe("923001234567");
+    expect(combineWhatsAppNumber("92", "+923001234567")).toBe("923001234567");
+  });
+
+  it("strips a leading 0 from the typed number", () => {
+    expect(combineWhatsAppNumber("92", "03001234567")).toBe("923001234567");
+  });
+
+  it("returns an empty string when nothing was typed, and round-trips through normalisation", () => {
+    expect(combineWhatsAppNumber("92", "")).toBe("");
+    expect(normalizeWhatsAppNumber(combineWhatsAppNumber("92", "3001234567"))).toBe("923001234567");
+  });
+});
+  

@@ -167,37 +167,31 @@ describe("requestLiveLocation", () => {
       value: originalGeolocation,
       configurable: true,
     });
-    jest.restoreAllMocks();
   });
 
-  it("resolves with the device position", async () => {
+  function mockGeolocation(impl: (success: PositionCallback, error: PositionErrorCallback) => void) {
     Object.defineProperty(navigator, "geolocation", {
-      value: {
-        getCurrentPosition: jest.fn((success) =>
-          success({ coords: { latitude: 31.51676, longitude: 74.3491 } })
-        ),
-      },
+      value: { getCurrentPosition: jest.fn(impl) },
       configurable: true,
     });
 
+  }
+  it("resolves with the device position once", async () => {
+    mockGeolocation((success) =>
+      success({
+        coords: { latitude: 31.51676, longitude: 74.3491 } as GeolocationCoordinates,
+      } as GeolocationPosition)
+    );
     await expect(requestLiveLocation()).resolves.toEqual({
       latitude: 31.51676,
       longitude: 74.3491,
     });
   });
 
-  it("rejects with the live-location message when denied", async () => {
-    Object.defineProperty(navigator, "geolocation", {
-      value: {
-        getCurrentPosition: jest.fn((_success, error) =>
-          error({ code: 1, message: "denied" })
-        ),
-      },
-      configurable: true,
-    });
-
-    await expect(requestLiveLocation()).rejects.toThrow(
-      LIVE_LOCATION_ERROR_MESSAGE
+  it("rejects with a clear message when the position is denied", async () => {
+    mockGeolocation((_success, error) =>
+      error({ code: 1, message: "denied" } as GeolocationPositionError)
     );
+    await expect(requestLiveLocation()).rejects.toThrow(LIVE_LOCATION_ERROR_MESSAGE);
   });
 });

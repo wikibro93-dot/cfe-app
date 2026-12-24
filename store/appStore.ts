@@ -46,7 +46,7 @@ interface AppState {
   setRadius: (radius: number) => void;
   setNotificationCount: (count: number) => void;
   updateCredits: (credits: number) => void;
-  logout: () => void;
+  logout: () => Promise<void>;
 }
 
 export const useAppStore = create<AppState>()(
@@ -69,9 +69,16 @@ export const useAppStore = create<AppState>()(
         set((state) => ({
           user: state.user ? { ...state.user, credits } : null,
         })),
-      logout: () => {
-        // Clear the httpOnly cookie server-side; local state clears at once.
-        fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
+      logout: async () => {
+        // Await the server-side cookie clear BEFORE clearing local state, so
+        // a navigation right after sign-out cannot race the cookie clear and
+        // let the next /auth/me call revive the session from the cookie.
+        
+        try {
+          await fetch("/api/auth/logout", { method: "POST" });
+        } catch {
+          // Still clear local state even if the request fails.
+        }
         set({ user: null, notificationCount: 0 });
       },
     }),

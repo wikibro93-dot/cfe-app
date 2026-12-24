@@ -104,7 +104,7 @@ export default function PostPage() {
       );
     }
 
-    if (!image && !imageFile) return toast.error("Add photo 1 (required) of your dish"); setLoading(true);
+    if (!image && !imageFile) return toast.error("Add a photo of your dish"); setLoading(true);
     try {
       let imageUrl: string | null = null;
       if (imageFile) {

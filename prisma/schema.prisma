@@ -105,6 +105,7 @@ model Dish {
   cook         User         @relation(fields: [cookId], references: [id])
   cookId       String
   swaps        Swap[]
+  offeredInSwaps Swap[] @relation("OfferedDishSwaps")
   ratings      Rating[]
 
   @@index([cookId, status])
@@ -137,6 +138,8 @@ model Swap {
 
   dish         Dish         @relation(fields: [dishId], references: [id])
   dishId       String
+  offeredDishId String?
+  offeredDish   Dish?        @relation("OfferedDishSwaps", fields: [offeredDishId], references: [id])
   buyer        User         @relation("BuyerSwaps", fields: [buyerId], references: [id])
   buyerId      String
   cook         User         @relation("CookSwaps", fields: [cookId], references: [id])

@@ -155,7 +155,7 @@ describe("POST /api/swaps", () => {
     const res = await createPost(
       makeReq("/api/swaps", {
         method: "POST",
-        body: { dishId: "dish-1", type: "DIRECT" },
+        body: { dishId: "dish-1", type: "DIRECT", offeredDishId: "dish-offered" },
         user: mockUser,
       })
     );
@@ -235,10 +235,13 @@ describe("POST /api/swaps", () => {
   });
 
   it("creates a DIRECT swap", async () => {
+    mockPrisma.dish.findUnique
+      .mockResolvedValueOnce({ ...mockDish, cook: mockCook })
+      .mockResolvedValueOnce({ ...mockDish, id: "dish-offered", cookId: mockUser.id });
     const res = await createPost(
       makeReq("/api/swaps", {
         method: "POST",
-        body: { dishId: "dish-1", type: "DIRECT" },
+        body: { dishId: "dish-1", type: "DIRECT", offeredDishId: "dish-offered" },
         user: mockUser,
       })
     );
@@ -247,10 +250,13 @@ describe("POST /api/swaps", () => {
 
   it("reports the dish as unavailable when the reservation loses the race", async () => {
     mockPrisma.dish.updateMany.mockResolvedValue({ count: 0 });
+    mockPrisma.dish.findUnique
+      .mockResolvedValueOnce({ ...mockDish, cook: mockCook })
+      .mockResolvedValueOnce({ ...mockDish, id: "dish-offered", cookId: mockUser.id });
     const res = await createPost(
       makeReq("/api/swaps", {
         method: "POST",
-        body: { dishId: "dish-1", type: "DIRECT" },
+        body: { dishId: "dish-1", type: "DIRECT", offeredDishId: "dish-offered" },
         user: mockUser,
       })
     );

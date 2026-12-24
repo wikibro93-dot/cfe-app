@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { getAuthUser, unauthorized, success, serverError, badRequest } from "@/lib/middleware";
-import { getBoundingBox } from "@/lib/geo";
+import { getBoundingBox, resolveDishPlace } from "@/lib/geo";
 import { rateLimit } from "@/lib/ratelimit";
 import { toPublicDish } from "@/lib/public-feed"; import { validatePickupWindow, validatePriceCredits } from "@/lib/dish-validation";
 import { parsePickupInstant } from "@/lib/pickup-time";
@@ -209,6 +209,13 @@ export async function POST(req: NextRequest) {
       return badRequest("Description must be at most 2000 characters");
     }
 
+    // City/country come from the pin, not the cook's profile: the client
+    // sends "Unknown" when the profile has none. Reverse-geocode the pin
+    // on every create; profile values are only a fallback when the lookup fails.
+    const place = await resolveDishPlace({ latitude: lat, longitude: lng, city, country });
+    const dishCity = place.city !== "Unknown" ? place.city : user.city || "Unknown";
+    const dishCountry = place.country !== "Unknown" ? place.country : user.country || "Unknown";
+
     const dish = await prisma.dish.create({
       data: {
         title: title.trim(),
@@ -227,8 +234,8 @@ export async function POST(req: NextRequest) {
         latitude: lat,
         longitude: lng,
         address,
-        city: city || user.city || "Unknown",
-        country: country || user.country || "Unknown",
+        city: dishCity,
+        country: dishCountry,
         isSwappable: isSwappable !== false,
         isFree: isFree === true,
         tags: tags || [],

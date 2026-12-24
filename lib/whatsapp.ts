@@ -27,6 +27,84 @@ export function normalizeWhatsAppNumber(
   return digits;
 }
 
+// Country-code prefix for the profile WhatsApp field (launch fix, 24 Dec
+// 2026)
+
+const COUNTRY_CALLING_CODES: Record<string, string> = {
+  Pakistan: "92",
+  India: "91",
+  Bangladesh: "880",
+  "Sri Lanka": "94",
+  Nepal: "977",
+  Afghanistan: "93",
+  "United States": "1",
+  "United Kingdom": "44",
+  Canada: "1",
+  "United Arab Emirates": "971",
+  "Saudi Arabia": "966",
+  Qatar: "974",
+  Kuwait: "965",
+  Oman: "968",
+  Bahrain: "973",
+  Australia: "61",
+};
+
+/**
+ * Country calling code for the profile WhatsApp prefix, derived from the
+ * user's saved country. Defaults to 92 (Pakistan) when unknown.
+ */
+export function getWhatsAppCountryCode(country?: string | null): string {
+  if (!country) return "92";
+  const entry = Object.entries(COUNTRY_CALLING_CODES).find(
+    ([name]) => name.toLowerCase() === country.trim().toLowerCase(),
+  );
+  return entry ? entry[1] : "92";
+}
+
+/**
+ * Split a stored phone number into its country code and national part, so
+ * the profile field can show the code as a fixed prefix and the user types
+ * only the mobile number. A leading 0 is treated as the trunk prefix and
+ * dropped; an existing code (any known one) is kept as-is.
+ */
+export function splitWhatsAppNumber(
+  phone: string | null | undefined,
+  country?: string | null,
+): { countryCode: string; nationalNumber: string } {
+  const fallbackCode = getWhatsAppCountryCode(country);
+  const normalized = normalizeWhatsAppNumber(phone);
+  if (!normalized) return { countryCode: fallbackCode, nationalNumber: "" };
+  let digits = normalized;
+  if (digits.startsWith("0")) digits = digits.slice(1);
+  const codes = [...new Set(Object.values(COUNTRY_CALLING_CODES))].sort(
+    (a, b) => b.length - a.length,
+  );
+  for (const code of codes) {
+    if (digits.startsWith(code)) {
+      return { countryCode: code, nationalNumber: digits.slice(code.length) };
+    }
+  }
+  return { countryCode: fallbackCode, nationalNumber: digits };
+}
+
+/**
+ * Recombine a country code and the national number typed in the profile
+ * field. Drops a leading 0 and never doubles the code when the user pastes
+ * a full number.
+ */
+export function combineWhatsAppNumber(
+  countryCode: string,
+  nationalNumber: string,
+): string {
+  const code = countryCode.replace(/[^0-9]/g, "");
+  let national = nationalNumber.replace(/[^0-9]/g, "");
+  if (!national) return "";
+  if (code && national.startsWith(code)) national = national.slice(code.length);
+  while (national.startsWith("0")) national = national.slice(1);
+  return code ? code + national : national;
+}
+}
+
 /** Loose validation for a WhatsApp number: digits with an optional leading +. */
 export function isValidWhatsAppNumber(phone: string): boolean {
   const digits = phone.trim().replace(/^\+/, "").replace(/\D/g, "");

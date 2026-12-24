@@ -123,7 +123,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     const editCountry = body.country !== undefined ? body.country : dish.country;
     let placeCity = editCity;
     let placeCountry = editCountry;
-    if (Number.isFinite(editLat) && Number.isFinite(editLng) && (!editCity || editCity === "Unknown" || !editCountry || editCountry === "Unknown")) {
+    if (Number.isFinite(editLat) && Number.isFinite(editLng)) {
       const place = await resolveDishPlace({ latitude: editLat, longitude: editLng, city: editCity, country: editCountry });
       placeCity = place.city !== "Unknown" ? place.city : editCity || "Unknown";
       placeCountry = place.country !== "Unknown" ? place.country : editCountry || "Unknown";

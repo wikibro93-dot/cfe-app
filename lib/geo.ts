@@ -82,61 +82,54 @@ export async function reverseGeocodeAddress(lat: number, lon: number): Promise<s
 /** A geographic point (latitude / longitude in decimal degrees). */
 export type GeoPoint = { lat: number; lng: number };
 
-export const haversineKm = haversineDistance;
+/** A viewer profile location, as stored on the user record. */
+export type SavedArea = { latitude?: number | null; longitude?: number | null };
 
-/** Lahore city centre — used only as a last-resort viewer fallback. */
-export const LAHORE_FALLBACK = { latitude: 31.5204, longitude: 74.3587 };
-export const LAHORE_FALLBACK_LABEL = "Lahore city centre";
-
-export function formatDistanceKm(km: number): string {
-  if (!Number.isFinite(km) || km < 0) return "";
-  if (km < 1) return `${Math.max(0, Math.round(km * 100) / 100)} km away`;
-  if (km < 10) return `${Math.round(km * 10) / 10} km away`;
-  return `${Math.round(km)} km away`;
+/**
+ * Format a distance in kilometres for display: whole metres under 1 km,
+ * one decimal place in kilometres above ("500 m away" / "2.3 km away").
+ */
+export function formatDistance(distanceKm: number): string {
+  if (distanceKm < 1) {
+    return `${Math.round(distanceKm * 1000)} m away`;
+  }
+  return `${distanceKm.toFixed(1)} km away`;
 }
 
+/**
+ * Resolve the viewer's location: the granted geolocation first, then the
+ * saved area on their profile. Returns null when neither is available, so
+ * callers hide the distance instead of showing an error.
+ */
+export function resolveViewerLocation(
+  userLocation: GeoPoint | null | undefined,
+  user?: SavedArea | null
+): GeoPoint | null {
+  if (userLocation) return userLocation;
+  if (typeof user?.latitude === "number" && typeof user?.longitude === "number") {
+    return { lat: user.latitude, lng: user.longitude };
+  }
+  return null;
+}
+
+/**
+ * Haversine distance in kilometres from the viewer to a dish, or null when
+ * the viewer's location or the dish coordinates are not available.
+ */
 export function distanceFromViewer(
-  dish: { latitude: number | null | undefined; longitude: number | null | undefined },
-  viewerLocation: { latitude: number; longitude: number } | null | undefined
+  viewerLocation: GeoPoint | null | undefined,
+  dishLatitude: number | null | undefined,
+  dishLongitude: number | null | undefined
 ): number | null {
-  if (!dish.latitude || !dish.longitude) return null;
   if (!viewerLocation) return null;
-  return haversineKm(dish.latitude, dish.longitude, viewerLocation.latitude, viewerLocation.longitude);
-}
-
-export type ViewerLocationSource = "device" | "profile" | "fallback";
-
-export function resolveViewerLocation(args: {
-  userLocation: { latitude: number; longitude: number } | null;
-  profileLocation: { latitude?: number | null; longitude?: number | null } | null;
-}): { latitude: number; longitude: number; source: ViewerLocationSource } {
-  if (args.userLocation) {
-    return { latitude: args.userLocation.latitude, longitude: args.userLocation.longitude, source: "device" };
-  }
-  if (args.profileLocation) {
-    return {
-      latitude: args.profileLocation.latitude ?? LAHORE_FALLBACK.latitude,
-      longitude: args.profileLocation.longitude ?? LAHORE_FALLBACK.longitude,
-      source: "profile",
-    };
-  }
-  return { latitude: LAHORE_FALLBACK.latitude, longitude: LAHORE_FALLBACK.longitude, source: "fallback" };
-}
-
-// Round to ~1.1 km so the exact pickup point stays private on public pages.
-export function approximateCoordinate(value: number | null | undefined): number | null {
-  if (value == null || !Number.isFinite(value)) return null;
-  return Math.round(value * 100) / 100;
-}
-
-export function approxLatLng(
-  latitude: number | null | undefined,
-  longitude: number | null | undefined
-): { latitude: number | null; longitude: number | null } {
-  return {
-    latitude: approximateCoordinate(latitude),
-    longitude: approximateCoordinate(longitude),
-  };
+  if (dishLatitude === undefined || dishLatitude === null) return null;
+  if (dishLongitude === undefined || dishLongitude === null) return null;
+  return haversineDistance(
+    viewerLocation.lat,
+    viewerLocation.lng,
+    dishLatitude,
+    dishLongitude
+  );
 }
 
 /**
@@ -144,9 +137,9 @@ export function approxLatLng(
  *
  * A normal house/street address such as "TEST - Street 1, Gulberg III,
  * Lahore" does not resolve as a whole in Nominatim, so the lookup retries
- * with progressively shorter suffixes (dropping leading comma-separated
- * tokens, and a leading "LABEL - " prefix such as "TEST - ") until one
- * resolves. The full address is always tried first.
+ * with progressively shorter suffixes (dropping a leading "LABEL - "
+ * prefix, then leading comma-separated tokens) until one resolves. The
+ * full address is always tried first.
  */
 export function addressGeocodeCandidates(address: string): string[] {
   const candidates: string[] = [];

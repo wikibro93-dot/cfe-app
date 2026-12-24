@@ -116,7 +116,7 @@ export default function ProfilePage() {
     if (auth) {
       await signOut(auth);
     }
-    logout();
+    await logout();
     router.replace("/login");
   };
 
@@ -148,7 +148,18 @@ export default function ProfilePage() {
             <p className="text-sm text-stone-400 mt-1">No email added yet</p>
           )}
           {/* Stats */}
-          <div className="grid grid-cols-3 gap-4 mt-4 pt-4 border-t border-stone-50">
+          {currentUser && (
+          <p className="text-sm text-stone-600 mt-2">
+            {currentUser.ratingCount > 0 ? (
+              <>
+                <span className="text-amber-500">★</span> {currentUser.ratingAverage?.toFixed(1)} · {currentUser.ratingCount} {currentUser.ratingCount === 1 ? "rating" : "ratings"}
+              </>
+            ) : (
+              "No ratings yet"
+            )}
+          </p>
+        )}
+        <div className="grid grid-cols-3 gap-4 mt-4 pt-4 border-t border-stone-50">
             {[
               { label: "Dishes", value: user.totalDishes },
               { label: "Swaps", value: user.totalSwaps },

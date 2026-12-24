@@ -114,7 +114,8 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       return badRequest("Invalid ingredients");
     }
 
-    const mergedIsFree = body.isFree !== undefined ? body.isFree : dish.isFree; const mergedPrice = body.priceCredits !== undefined ? parseFloat(body.priceCredits) : dish.priceCredits; const mergedFrom = body.pickupFrom !== undefined ? new Date(body.pickupFrom) : dish.pickupFrom; const mergedTo = body.pickupTo !== undefined ? new Date(body.pickupTo) : dish.pickupTo; const dishError = validateDishInput({ pickupFrom: mergedFrom, pickupTo: mergedTo, priceCredits: mergedPrice, isFree: mergedIsFree }); if (dishError) return badRequest(dishError); // Same pin rule as dish create: an edit that moves the pin (or opens a
+    const mergedIsFree = body.isFree !== undefined ? body.isFree : dish.isFree; const mergedPrice = body.priceCredits !== undefined ? parseFloat(body.priceCredits) : dish.priceCredits; const mergedFrom = body.pickupFrom !== undefined ? new Date(body.pickupFrom) : dish.pickupFrom; const mergedTo = body.pickupTo !== undefined ? new Date(body.pickupTo) : dish.pickupTo; const dishError = validateDishInput({ pickupFrom: mergedFrom, pickupTo: mergedTo, priceCredits: mergedPrice, isFree: mergedIsFree }); if (dishError) return badRequest(dishError);
+    // Same pin rule as dish create: an edit that moves the pin (or opens a
     // legacy "Unknown, Unknown" dish) stores the pin's geocoded place.
     const editLat = body.latitude !== undefined ? parseFloat(body.latitude) : (dish.latitude ?? NaN);
     const editLng = body.longitude !== undefined ? parseFloat(body.longitude) : (dish.longitude ?? NaN);
@@ -143,7 +144,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
         ...(body.image !== undefined && { image: body.image }),
         ...(body.isSwappable !== undefined && { isSwappable: body.isSwappable }),
         ...(body.isFree !== undefined && { isFree: body.isFree }),
-        ....(body.ingredients !== undefined && { ingredients: body.ingredients }),
+        ...(body.ingredients !== undefined && { ingredients: body.ingredients }),
         ...(placeCity !== undefined && { city: placeCity }),
         ...(placeCountry !== undefined && { country: placeCountry }),
         ...(body.latitude !== undefined && body.longitude !== undefined && {

@@ -35,7 +35,7 @@ export function getBoundingBox(
 export async function reverseGeocode(lat: number, lon: number): Promise<{ city: string; country: string }> {
   try {
     const res = await fetch(
-      `https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lon}&format=json`,
+      `https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lon}&format=json&addressdetails=1`,
       { headers: { "User-Agent": "CommunityFoodExchange/1.0" } }
     );
     const data = await res.json();
@@ -288,5 +288,27 @@ export function resolveViewerLocationWithFallback(
   if (cityKey && CITY_CENTERS[cityKey]) {
     return { point: CITY_CENTERS[cityKey], source: "city" };
   }
+// Dish place from the pin (launch fix, 24 Dec 2026): the post/edit forms
+// send the cook's profile city/country (or "Unknown" when the profile has
+// none), so dishes stored "Unknown, Unknown". The pin itself is the truth:
+// reverse-geocode it when the client did not send a real place.
+export async function resolveDishPlace(input: {
+  latitude: number;
+  longitude: number;
+  city?: string | null;
+  country?: string | null;
+}): Promise<{ city: string; country: string }> {
+  const city = input.city?.trim();
+  const country = input.country?.trim();
+  if (city && city !== "Unknown" && country && country !== "Unknown") {
+    return { city, country };
+  }
+  const place = await reverseGeocode(input.latitude, input.longitude);
+  return {
+    city: city && city !== "Unknown" ? city : place.city,
+    country: country && country !== "Unknown" ? country : place.country,
+  };
+}
+
   return { point: LAHORE_FALLBACK, source: "fallback" };
 }

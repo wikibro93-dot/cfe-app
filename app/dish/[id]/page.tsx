@@ -46,7 +46,7 @@ export default function DishDetailPage() {
   const [swapType, setSwapType] = useState<"CREDITS" | "DIRECT" | "FREE">("CREDITS");
   const [message, setMessage] = useState("");
   const [requesting, setRequesting] = useState(false);
-  const [showSwapModal, setShowSwapModal] = useState(false);
+  const [showSwapModal, setShowSwapModal] = useState(false); const [selectedImage, setSelectedImage] = useState(0);
 
   const { data: dish, isLoading } = useQuery({
     queryKey: ["dish", id],
@@ -99,7 +99,7 @@ export default function DishDetailPage() {
     );
   }
 
-  const isOwnDish = user?.id === dish.cookId;
+  const dishImages = getDishImages(dish); const isOwnDish = user?.id === dish.cookId;
   const isAvailable = dish.status === "AVAILABLE";
   const canSwap = isAvailable && !isOwnDish;
 
@@ -113,7 +113,7 @@ export default function DishDetailPage() {
       {/* Image hero */}
       <div className="relative h-64 bg-gradient-to-br from-green-50 to-emerald-100">
         {dish.image ? (
-          <img src={dish.image} alt={dish.title} className="w-full h-full object-cover" />
+          <img src={dishImages[Math.min(selectedImage, dishImages.length - 1)] || dish.image} alt={`${dish.title} photo ${Math.min(selectedImage, dishImages.length - 1) + 1} of ${dishImages.length}`} className="w-full h-full object-cover" />
         ) : (
           <div className="absolute inset-0 flex items-center justify-center">
             <span className="text-8xl">{CATEGORY_EMOJI[dish.category] || "🍽️"}</span>
@@ -136,7 +136,7 @@ export default function DishDetailPage() {
         </div>
       </div>
 
-      <div className="max-w-lg mx-auto px-4 pt-5 space-y-5">
+      {dishImages.length > 1 && (<div className="flex gap-2 px-4 pt-2 max-w-lg mx-auto" aria-label="Dish photos">{dishImages.map((src, i) => (<button key={src + i} type="button" onClick={() => setSelectedImage(i)} aria-label={`View photo ${i + 1}`} aria-pressed={i === selectedImage} className={`relative h-16 w-16 overflow-hidden rounded-xl border-2 ${i === selectedImage ? "border-green-500" : "border-transparent"}`}><img src={src} alt={`${dish.title} photo ${i + 1}`} className="h-full w-full object-cover" /></button>))}</div>)} <div className="max-w-lg mx-auto px-4 pt-5 space-y-5">
         <Link href="/feed" className="inline-flex items-center gap-1 text-sm font-semibold text-stone-600 hover:text-emerald-700">
           <ArrowLeft size={16} />
           Back to Feed

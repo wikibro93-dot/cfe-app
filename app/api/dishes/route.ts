@@ -211,7 +211,7 @@ export async function POST(req: NextRequest) {
 
     // City/country come from the pin, not the cook's profile: the client
     // sends "Unknown" when the profile has none. Reverse-geocode the pin
-    // when no real place was sent; profile values are only a last resort.
+    // on every create; profile values are only a fallback when the lookup fails.
     const place = await resolveDishPlace({ latitude: lat, longitude: lng, city, country });
     const dishCity = place.city !== "Unknown" ? place.city : user.city || "Unknown";
     const dishCountry = place.country !== "Unknown" ? place.country : user.country || "Unknown";

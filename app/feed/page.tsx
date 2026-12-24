@@ -54,6 +54,7 @@ export default function FeedPage() {
   const [filters, setFilters] = useState<SearchFilters>(DEFAULT_FILTERS);
   const [viewMode, setViewMode] = useState<"grid" | "map">("grid");
   const [locating, setLocating] = useState(false);
+  const [locationError, setLocationError] = useState<string | null>(null);
   const [mapMarkers, setMapMarkers] = useState<any[]>([]);
   const [isMapLoading, setIsMapLoading] = useState(false);
   const router = useRouter();
@@ -81,6 +82,9 @@ export default function FeedPage() {
     enabled: viewMode === "grid", // Only fetch grid data when in grid view
   });
 
+  // "Enable location" must always give visible feedback: the old error
+  // callback only stopped the spinner, so a denied or timed-out request
+  // silently did nothing. It also had no timeout, so it could hang forever.
   const handleLocate = useCallback(() => {
     if (!navigator.geolocation) { toast.error("Geolocation not supported"); return; }
     setLocating(true);
@@ -88,9 +92,22 @@ export default function FeedPage() {
       (pos) => {
         setUserLocation({ lat: pos.coords.latitude, lng: pos.coords.longitude });
         setLocating(false);
+        setLocationError(null);
         toast.success("Location updated!");
       },
-      () => { setLocating(false); }
+      (err) => {
+        setLocating(false);
+        const reason =
+          err.code === 1
+            ? "Location permission denied"
+            : err.code === 3
+              ? "Location request timed out"
+              : "Couldn't get your location";
+        const message = `${reason} — distances are shown from your saved area instead.`;
+        setLocationError(message);
+        toast.error(message);
+      },
+      { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 }
     );
   }, [setUserLocation]);
 
@@ -191,6 +208,11 @@ export default function FeedPage() {
             <div className="flex-1">
               <p className="text-sm font-semibold text-amber-800 dark:text-amber-300">Enable location</p>
               <p className="text-xs text-amber-600 dark:text-amber-400">See dishes near you</p>
+              {locationError && (
+                <p className="text-xs font-medium text-amber-700 dark:text-amber-300" role="alert">
+                  {locationError}
+                </p>
+              )}
             </div>
             <Button size="sm" onClick={handleLocate} loading={locating}>Enable</Button>
           </div>

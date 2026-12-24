@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/Button";
 import { ShareWhatsAppLocation } from "@/components/ShareWhatsAppLocation";
 import { Input } from "@/components/ui/Input";
 import { formatPickupDayLabel, formatPickupRange } from "@/lib/pickup-time";
-import { distanceFromViewer, formatDistance, resolveViewerLocation } from "@/lib/geo";
+import { distanceFromViewer, formatDistance, resolveViewerLocationWithFallback } from "@/lib/geo";
 import toast from "react-hot-toast";
 import Link from "next/link";
 import dynamic from "next/dynamic";
@@ -103,9 +103,9 @@ export default function DishDetailPage() {
   const isAvailable = dish.status === "AVAILABLE";
   const canSwap = isAvailable && !isOwnDish;
 
-  // P4: distance from the viewer's granted location, falling back to their
-  // saved area; hidden entirely when neither is available (never an error).
-  const viewerLocation = resolveViewerLocation(userLocation, user);
+  // P4: distance from the viewer — device location first, then the saved
+  // area, then the viewer's saved city centre (never an error).
+  const viewerLocation = resolveViewerLocationWithFallback(userLocation, user).point;
   const distance = distanceFromViewer(viewerLocation, dish.latitude, dish.longitude);
 
   return (

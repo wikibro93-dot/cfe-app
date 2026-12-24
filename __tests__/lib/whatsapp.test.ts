@@ -6,19 +6,23 @@ import {
   getWhatsAppCountryCode,
   splitWhatsAppNumber,
   combineWhatsAppNumber,
+  getCallingCodeFromLocale,
 } from "@/lib/whatsapp";
 
 describe("normalizeWhatsAppNumber", () => {
-  it("converts a leading 0 to the Pakistan country code 92", () => {
-    expect(normalizeWhatsAppNumber("03001234567")).toBe("923001234567");
+  it("replaces a leading 0 with the detected country's code", () => {
+    expect(normalizeWhatsAppNumber("03001234567", "92")).toBe("923001234567");
+    expect(normalizeWhatsAppNumber("03001234567", "1")).toBe("13001234567");
+    expect(normalizeWhatsAppNumber("03001234567")).toBe("3001234567");
   });
 
   it("keeps an explicit +92 country code", () => {
     expect(normalizeWhatsAppNumber("+923001234567")).toBe("923001234567");
+    expect(normalizeWhatsAppNumber("+13001234567")).toBe("13001234567");
   });
 
   it("strips spaces and dashes", () => {
-    expect(normalizeWhatsAppNumber("0300 123-4567")).toBe("923001234567");
+    expect(normalizeWhatsAppNumber("0300 123-4567")).toBe("3001234567");
     expect(normalizeWhatsAppNumber("+92 300 123 4567")).toBe("923001234567");
   });
 
@@ -45,11 +49,15 @@ describe("isValidWhatsAppNumber", () => {
 describe("buildWhatsAppUrl", () => {
   it("builds a wa.me URL with the prefilled pickup message", () => {
     expect(buildWhatsAppUrl("03001234567", "Mum's Biryani")).toBe(
-      "https://wa.me/923001234567?text=" +
+      "https://wa.me/3001234567?text=" +
         encodeURIComponent(
           "Hi! I'm picking up your dish 'Mum's Biryani' from Community Food Exchange."
         )
     );
+  });
+
+  it("builds a wa.me URL for a US number", () => {
+    expect(buildWhatsAppUrl("+13001234567", "Mum's Biryani")).toBe("https://wa.me/13001234567?text=" + encodeURIComponent("Hi! I'm picking up your dish 'Mum's Biryani' from Community Food Exchange."));
   });
 
   it("returns null when the other party has no number", () => {
@@ -96,11 +104,11 @@ describe("getWhatsAppCountryCode", () => {
     expect(getWhatsAppCountryCode("pakistan")).toBe("92");
   });
 
-  it("defaults to 92 when the country is missing or unknown", () => {
-    expect(getWhatsAppCountryCode()).toBe("92");
-    expect(getWhatsAppCountryCode(null)).toBe("92");
-    expect(getWhatsAppCountryCode("")).toBe("92");
-    expect(getWhatsAppCountryCode("Atlantis")).toBe("92");
+  it("returns null when the country is missing or unknown", () => {
+    expect(getWhatsAppCountryCode()).toBeNull();
+    expect(getWhatsAppCountryCode(null)).toBeNull();
+    expect(getWhatsAppCountryCode("")).toBeNull();
+    expect(getWhatsAppCountryCode("Atlantis")).toBeNull();
   });
 
   it("returns the saved country's code for other countries", () => {
@@ -111,6 +119,16 @@ describe("getWhatsAppCountryCode", () => {
 });
 
 describe("splitWhatsAppNumber", () => {
+  it("returns no code when no country is known", () => {
+    expect(splitWhatsAppNumber(null, null)).toEqual({ countryCode: null, nationalNumber: "" });
+    expect(splitWhatsAppNumber("03001234567", null)).toEqual({ countryCode: null, nationalNumber: "3001234567" });
+  });
+
+  it("splits a stored US number into code 1 and the national number", () => {
+    expect(splitWhatsAppNumber("13001234567", "United States")).toEqual({ countryCode: "1", nationalNumber: "3001234567" });
+    expect(splitWhatsAppNumber("03001234567", "United States")).toEqual({ countryCode: "1", nationalNumber: "3001234567" });
+  });
+
   it("splits a stored Pakistani number into code 92 and the national number", () => {
     expect(splitWhatsAppNumber("923001234567", "Pakistan")).toEqual({
       countryCode: "92",
@@ -122,14 +140,14 @@ describe("splitWhatsAppNumber", () => {
     });
   });
 
-  it("keeps an existing foreign code instead of forcing +92", () => {
+  it("keeps an existing foreign code instead of substituting the detected one", () => {
     expect(splitWhatsAppNumber("+13001234567", "Pakistan")).toEqual({
       countryCode: "1",
       nationalNumber: "3001234567",
     });
   });
 
-  it("defaults to the country code with an empty national number when nothing is stored", () => {
+  it("returns the detected code with an empty national number when nothing is stored", () => {
     expect(splitWhatsAppNumber(null, "Pakistan")).toEqual({
       countryCode: "92",
       nationalNumber: "",
@@ -141,14 +159,31 @@ describe("splitWhatsAppNumber", () => {
   });
 });
 
+describe("getCallingCodeFromLocale", () => {
+  it("maps a locale region to its calling code", () => {
+    expect(getCallingCodeFromLocale("en-US")).toBe("1");
+    expect(getCallingCodeFromLocale("ur-PK")).toBe("92");
+    expect(getCallingCodeFromLocale("en-GB")).toBe("44");
+  });
+
+  it("returns null when the locale carries no known region", () => {
+    expect(getCallingCodeFromLocale("en")).toBeNull();
+    expect(getCallingCodeFromLocale("")).toBeNull();
+    expect(getCallingCodeFromLocale(null)).toBeNull();
+    expect(getCallingCodeFromLocale("es-419")).toBeNull();
+    expect(getCallingCodeFromLocale("de-DE")).toBeNull();
+  });
+});
+
 describe("combineWhatsAppNumber", () => {
   it("prefixes the national number with the country code", () => {
     expect(combineWhatsAppNumber("92", "3001234567")).toBe("923001234567");
   });
 
-  it("never doubles the code when the user pastes a full number", () => {
+  it("never doubles the code, and keeps a pasted foreign code as-is", () => {
     expect(combineWhatsAppNumber("92", "923001234567")).toBe("923001234567");
     expect(combineWhatsAppNumber("92", "+923001234567")).toBe("923001234567");
+    expect(combineWhatsAppNumber("92", "+447911123456")).toBe("447911123456");
   });
 
   it("strips a leading 0 from the typed number", () => {
@@ -158,6 +193,7 @@ describe("combineWhatsAppNumber", () => {
   it("returns an empty string when nothing was typed, and round-trips through normalisation", () => {
     expect(combineWhatsAppNumber("92", "")).toBe("");
     expect(normalizeWhatsAppNumber(combineWhatsAppNumber("92", "3001234567"))).toBe("923001234567");
+    expect(normalizeWhatsAppNumber(combineWhatsAppNumber("1", "3001234567"), "1")).toBe("13001234567");
   });
 });
   

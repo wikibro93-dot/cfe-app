@@ -49,6 +49,27 @@ export async function reverseGeocode(lat: number, lon: number): Promise<{ city: 
 }
 
 /**
+ * Reverse-geocode a point to a human-readable address line, for filling the
+ * address field after a live-location or map-tap pick. Returns null when the
+ * lookup fails so the caller's typed address is never clobbered.
+ */
+export async function reverseGeocodeAddress(lat: number, lon: number): Promise<string | null> {
+  try {
+    const res = await fetch(
+      `https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lon}&format=jsonv2`,
+      { headers: { "User-Agent": "CommunityFoodExchange/1.0" } }
+    );
+    if (!res.ok) return null;
+    const data = await res.json();
+    return typeof data.display_name === "string" && data.display_name.trim()
+      ? data.display_name
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Distance display (P4).
  *
  * Dish cards and the dish detail page show how far a dish is from the
@@ -109,4 +130,91 @@ export function distanceFromViewer(
     dishLatitude,
     dishLongitude
   );
+}
+
+/**
+ * Geocode candidates for a typed address, longest first.
+ *
+ * A normal house/street address such as "TEST - Street 1, Gulberg III,
+ * Lahore" does not resolve as a whole in Nominatim, so the lookup retries
+ * with progressively shorter suffixes (dropping a leading "LABEL - "
+ * prefix, then leading comma-separated tokens) until one resolves. The
+ * full address is always tried first.
+ */
+export function addressGeocodeCandidates(address: string): string[] {
+  const candidates: string[] = [];
+  const push = (value: string) => {
+    const trimmed = value.trim();
+    if (trimmed && !candidates.includes(trimmed)) candidates.push(trimmed);
+  };
+  push(address);
+  const prefixMatch = address.match(/^([A-Za-z]+)\s*[-\u2013\u2014]\s+(.+)$/);
+  const withoutPrefix = prefixMatch ? prefixMatch[2] : address;
+  push(withoutPrefix);
+  const parts = withoutPrefix
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  for (let i = 1; i < parts.length; i++) {
+    push(parts.slice(i).join(", "));
+  }
+  if (parts.length <= 1) {
+    const words = withoutPrefix.split(/\s+/).filter(Boolean);
+    for (let i = 1; i < words.length - 1; i++) {
+      push(words.slice(i).join(" "));
+    }
+  }
+  return candidates;
+}
+
+export async function geocodeAddress(
+  address: string
+): Promise<{ latitude: number; longitude: number; displayName?: string; matchedQuery?: string } | null> {
+  const candidates = addressGeocodeCandidates(address);
+  for (const query of candidates) {
+    try {
+      const res = await fetch(
+        `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(query)}&format=json&limit=1`,
+        { headers: { "User-Agent": "CommunityFoodExchange/1.0" } }
+      );
+      if (!res.ok) continue;
+      const data = await res.json();
+      if (Array.isArray(data) && data.length > 0) {
+        return {
+          latitude: parseFloat(data[0].lat),
+          longitude: parseFloat(data[0].lon),
+          displayName: typeof data[0].display_name === "string" ? data[0].display_name : undefined,
+          matchedQuery: query,
+        };
+      }
+    } catch {
+      // Try the next (shorter) candidate.
+    }
+  }
+  return null;
+}
+
+/** Message shown when the device position cannot be obtained. */
+export const LIVE_LOCATION_ERROR_MESSAGE =
+  "Couldn't get your live location \u2014 tap the map to place the pin instead";
+
+/**
+ * Request the device's current position exactly once, at high accuracy.
+ * Never called automatically on page load — only from the cook's explicit
+ * "Use my live location" tap. Rejects with LIVE_LOCATION_ERROR_MESSAGE
+ * when permission is denied, the position is unavailable, or it times out.
+ */
+export function requestLiveLocation(timeoutMs = 10000): Promise<{ latitude: number; longitude: number }> {
+  return new Promise((resolve, reject) => {
+    if (typeof navigator === "undefined" || !navigator.geolocation) {
+      reject(new Error("Live location isn't available in this browser \u2014 tap the map to place the pin instead"));
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (position) =>
+        resolve({ latitude: position.coords.latitude, longitude: position.coords.longitude }),
+      () => reject(new Error(LIVE_LOCATION_ERROR_MESSAGE)),
+      { enableHighAccuracy: true, timeout: timeoutMs, maximumAge: 0 }
+    );
+  });
 }

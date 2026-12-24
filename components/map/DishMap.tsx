@@ -5,7 +5,13 @@ import { MapPin, Navigation } from "lucide-react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { fixLeafletIcons } from "./leafletSetup";
-import { haversineDistance } from "@/lib/geo";
+import {
+  haversineDistance,
+  geocodeAddress,
+  reverseGeocodeAddress,
+  requestLiveLocation,
+  LIVE_LOCATION_ERROR_MESSAGE,
+} from "@/lib/geo";
 
 // Dynamic import to avoid SSR issues with Leaflet
 let leafletLoaded = false;
@@ -443,41 +449,61 @@ export function LocationPicker({
   onChange,
   height = "220px",
   address,
+  onReverseGeocodedAddress,
 }: {
   value: { lat: number; lng: number } | null;
   onChange: (loc: { lat: number; lng: number }) => void;
   height?: string;
   address?: string;
+  onReverseGeocodedAddress?: (address: string) => void;
 }) {
   const mapRef = useRef<HTMLDivElement>(null);
   const mapInstanceRef = useRef<any>(null);
   const markerRef = useRef<L.Marker | null>(null);
   const [geocoded, setGeocoded] = useState<{ lat: number; lng: number; label: string } | null>(null);
   const [pinFarFromAddress, setPinFarFromAddress] = useState<number | null>(null);
+  const [geoHint, setGeoHint] = useState<string | null>(null);
+  const [liveLocating, setLiveLocating] = useState(false);
+  const [liveLocationError, setLiveLocationError] = useState<string | null>(null);
+  const geocodeRequestRef = useRef(0);
 
-  // B3: centre the map on the typed address (geocoded via Nominatim).
-  // The map no longer defaults to Islamabad once an address is entered.
+  // Centre the map on the typed address. A full house/street address rarely
+  // resolves as a whole, so geocodeAddress() retries with progressively
+  // shorter suffixes (e.g. "Gulberg III, Lahore" for
+  // "TEST - Street 1, Gulberg III, Lahore"). When nothing resolves, say so
+  // clearly instead of silently staying on the Islamabad default — the pin
+  // can still be placed by tapping the map.
   useEffect(() => {
     const query = (address ?? "").trim();
     if (query.length < 4) {
       setGeocoded(null);
+      setGeoHint(null);
       return;
     }
+    const requestId = ++geocodeRequestRef.current;
+    setGeoHint("Looking up the address on the map…");
     const handle = setTimeout(() => {
-      fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(query)}`, {
-        headers: { Accept: "application/json" },
-      })
-        .then((res) => (res.ok ? res.json() : []))
-        .then((results) => {
-          const first = results?.[0];
-          if (!first) return;
-          const lat = parseFloat(first.lat);
-          const lng = parseFloat(first.lon);
-          if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
-          setGeocoded({ lat, lng, label: first.display_name ?? query });
-          mapInstanceRef.current?.setView([lat, lng], 15);
+      geocodeAddress(query)
+        .then((result) => {
+          if (requestId !== geocodeRequestRef.current) return;
+          if (!result) {
+            setGeocoded(null);
+            setGeoHint(`Couldn't find "${query}" on the map — tap the map to place the pin.`);
+            return;
+          }
+          setGeocoded({ lat: result.latitude, lng: result.longitude, label: result.displayName ?? query });
+          if (result.matchedQuery && result.matchedQuery !== query) {
+            setGeoHint(`Map centred on "${result.matchedQuery}" — the closest match for your address. Tap the map to place the pin.`);
+          } else {
+            setGeoHint(null);
+          }
+          mapInstanceRef.current?.setView([result.latitude, result.longitude], 15);
         })
-        .catch(() => {});
+        .catch(() => {
+          if (requestId !== geocodeRequestRef.current) return;
+          setGeocoded(null);
+          setGeoHint(`Couldn't find "${query}" on the map — tap the map to place the pin.`);
+        });
     }, 700);
     return () => clearTimeout(handle);
   }, [address]);
@@ -491,6 +517,27 @@ export function LocationPicker({
     const km = haversineDistance(geocoded.lat, geocoded.lng, value.lat, value.lng);
     setPinFarFromAddress(km > 5 ? km : null);
   }, [geocoded, value]);
+
+  // Live location: requested only from the cook's explicit tap on the
+  // "Use my live location" button below — never on page load. Centres the
+  // map on the device position, drops the pin there, and fills the address
+  // from reverse-geocoding (the parent only accepts it when its address
+  // field is still empty, so typed text is never overwritten).
+  const handleUseLiveLocation = async () => {
+    setLiveLocating(true);
+    setLiveLocationError(null);
+    try {
+      const loc = await requestLiveLocation();
+      onChange({ lat: loc.latitude, lng: loc.longitude });
+      mapInstanceRef.current?.setView([loc.latitude, loc.longitude], 15);
+      const label = await reverseGeocodeAddress(loc.latitude, loc.longitude);
+      if (label) onReverseGeocodedAddress?.(label);
+    } catch (err) {
+      setLiveLocationError(err instanceof Error ? err.message : LIVE_LOCATION_ERROR_MESSAGE);
+    } finally {
+      setLiveLocating(false);
+    }
+  };
 
   useEffect(() => {
     if (!mapRef.current || typeof window === "undefined") return;
@@ -539,14 +586,28 @@ export function LocationPicker({
                 onChange({ lat: latlng.lat, lng: latlng.lng });
         };
 
+        // Map controls (zoom + / −, attribution) sit inside the same
+        // container, so their clicks must never place or move the pin.
+        const isMapControlEvent = (e: Event) => {
+                const target = e.target as HTMLElement | null;
+                return !!target?.closest?.(".leaflet-control, .leaflet-bar");
+        };
         const TAP_TOLERANCE_PX = 12;
         let downPoint: { x: number; y: number } | null = null;
         let suppressClickUntil = 0;
         const container = map.getContainer();
         const onPointerDown = (e: PointerEvent) => {
+                if (isMapControlEvent(e)) {
+                        downPoint = null;
+                        return;
+                }
                 downPoint = { x: e.clientX, y: e.clientY };
         };
         const onPointerUp = (e: PointerEvent) => {
+                if (isMapControlEvent(e)) {
+                        downPoint = null;
+                        return;
+                }
                 if (!downPoint) return;
                 const moved = Math.hypot(e.clientX - downPoint.x, e.clientY - downPoint.y);
                 downPoint = null;
@@ -557,6 +618,7 @@ export function LocationPicker({
                 downPoint = null;
         };
         const onClick = (e: MouseEvent) => {
+                if (isMapControlEvent(e)) return;
                 if (Date.now() < suppressClickUntil) return;
                 placePin(e.clientX, e.clientY);
         };
@@ -611,11 +673,32 @@ export function LocationPicker({
           📍 Map centred on the typed address — tap the map to place the pin.
         </p>
       )}
+      {geoHint && (
+        <p className="text-xs font-medium text-stone-600 bg-stone-50 border border-stone-200 rounded-lg px-2.5 py-2" role="status">
+          {geoHint}
+        </p>
+      )}
       {pinFarFromAddress !== null && (
         <p className="text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-2">
           ⚠️ Pin is {pinFarFromAddress.toFixed(1)} km from the typed address — drag the pin or tap the map near the address.
         </p>
       )}
+      <div className="flex flex-wrap items-center gap-2 pt-1">
+        <button
+          type="button"
+          onClick={handleUseLiveLocation}
+          disabled={liveLocating}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-xs font-semibold text-green-700 transition-colors hover:bg-green-100 disabled:opacity-60"
+        >
+          <Navigation className="h-4 w-4" />
+          {liveLocating ? "Getting your live location…" : "Use my live location"}
+        </button>
+        {liveLocationError && (
+          <p className="text-xs font-medium text-amber-700" role="alert">
+            {liveLocationError}
+          </p>
+        )}
+      </div>
     </div>
   );
 }

@@ -2,7 +2,7 @@
 
 import { useState, useRef, useCallback } from "react";
 import { useRouter } from "next/navigation";
-import { Camera, Plus, X, MapPin } from "lucide-react";
+import { Camera, Plus, X } from "lucide-react";
 import { useAppStore } from "@/store/appStore";
 import { Button } from "@/components/ui/Button";
 import { Input, Textarea } from "@/components/ui/Input";
@@ -55,7 +55,6 @@ export default function PostPage() {
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [ingredientInput, setIngredientInput] = useState("");
   const [loading, setLoading] = useState(false);
-  const [gettingLocation, setGettingLocation] = useState(false);
   const [location, setLocation] = useState<{ lat: number; lng: number } | null>(userLocation);
   const [locationMethod, setLocationMethod] = useState<"map tap" | "current location" | null>(
     userLocation ? "current location" : null
@@ -84,21 +83,6 @@ export default function PostPage() {
 
   const removeIngredient = (i: number) => {
     setForm((f) => ({ ...f, ingredients: f.ingredients.filter((_, idx) => idx !== i) }));
-  };
-
-  const getLocation = () => {
-    setGettingLocation(true);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setLocation({ lat: pos.coords.latitude, lng: pos.coords.longitude });
-        setLocationMethod("current location");
-        setGettingLocation(false);
-        toast.success("Location captured!");
-      },
-      () => {
-        setGettingLocation(false);
-      }
-    );
   };
 
   const handleSubmit = async () => {
@@ -320,22 +304,16 @@ export default function PostPage() {
         {/* Location */}
         <div className="bg-white rounded-2xl border border-stone-100 p-4">
           <div className="space-y-4">
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <p className="text-sm font-bold text-stone-800">📍 Pickup Location</p>
-                <p className="text-xs text-stone-500 mt-1">
-                  {location
-                    ? `Pin set by ${locationMethod ?? "map tap"} · ${location.lat.toFixed(5)}, ${location.lng.toFixed(5)}`
-                    : "No pickup pin set"}
-                </p>
-                <p className="text-xs text-stone-400 mt-1 break-words">
-                  Address: {form.address.trim() || "Not provided"}
-                </p>
-              </div>
-              <Button variant="outline" size="sm" onClick={getLocation} loading={gettingLocation}>
-                <MapPin size={14} />
-                {location ? "Update" : "Set Location"}
-              </Button>
+            <div>
+              <p className="text-sm font-bold text-stone-800">📍 Pickup Location</p>
+              <p className="text-xs text-stone-500 mt-1">
+                {location
+                  ? `Pin set by ${locationMethod ?? "map tap"} · ${location.lat.toFixed(5)}, ${location.lng.toFixed(5)}`
+                  : "No pickup pin set"}
+              </p>
+              <p className="text-xs text-stone-400 mt-1 break-words">
+                Address: {form.address.trim() || "Not provided"}
+              </p>
             </div>
             <Input
               label="Pickup address / area"
@@ -353,6 +331,9 @@ export default function PostPage() {
                 onChange={handleMapLocationChange}
                 height="224px"
                 address={form.address}
+                onReverseGeocodedAddress={(label) => {
+                  if (!form.address.trim()) setForm((f) => ({ ...f, address: label }));
+                }}
               />
             </div>
           </div>

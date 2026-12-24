@@ -5,7 +5,7 @@ import { MapPin, Clock, Star, Zap, Heart } from "lucide-react";
 import { formatPickupDayLabel, formatPickupRange } from "@/lib/pickup-time";
 import { useAppStore } from "@/store/appStore";
 import { t } from "@/lib/i18n";
-import { distanceFromViewer, formatDistance, resolveViewerLocation } from "@/lib/geo";
+import { distanceFromViewer, formatDistance, resolveViewerLocationWithFallback } from "@/lib/geo";
 import Link from "next/link";
 import Image from "next/image";
 
@@ -69,9 +69,9 @@ export function DishCard({ dish }: DishCardProps) {
   const { language, user, userLocation } = useAppStore();
   const [imageError, setImageError] = useState(false);
 
-  // P4: distance from the viewer's granted location, falling back to their
-  // saved area; hidden entirely when neither is available (never an error).
-  const viewerLocation = resolveViewerLocation(userLocation, user);
+  // P4: distance from the viewer — device location first, then the saved
+  // area, then the viewer's saved city centre (never an error).
+  const viewerLocation = resolveViewerLocationWithFallback(userLocation, user).point;
   const distance = distanceFromViewer(viewerLocation, dish.latitude, dish.longitude);
 
   const isHot = dish._count && dish._count.swaps >= 2;

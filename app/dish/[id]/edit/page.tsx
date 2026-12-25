@@ -65,7 +65,9 @@ export default function EditDishPage() {
     const res = await fetch(`/api/dishes/${id}`);
     if (!res.ok) throw new Error("Dish not found");
     const data = await res.json();
-    return data.dish;
+    // GET /api/dishes/:id returns the bare dish object (success() sends it
+    // unwrapped), not { dish } — reading data.dish was always undefined.
+    return data.dish ?? data;
   };
 
   const { data: dish, isLoading, error } = useQuery({

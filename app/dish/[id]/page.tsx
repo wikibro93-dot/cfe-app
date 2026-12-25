@@ -258,7 +258,7 @@ export default function DishDetailPage() {
         <div className="flex gap-2 flex-wrap">
           {dish.isSwappable && (
             <span className="flex items-center gap-1 bg-blue-50 text-blue-600 text-xs font-bold px-3 py-1.5 rounded-full">
-              <Zap size={12} /> Direct Swap
+              <Zap size={12} /> Swap Dish
             </span>
           )}
           {dish.isFree && (

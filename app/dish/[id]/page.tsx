@@ -281,13 +281,21 @@ export default function DishDetailPage() {
                 <div className="flex gap-2">
                   {[
                     { type: "CREDITS", label: `${dish.priceCredits} Credits`, show: !dish.isFree, disabled: false },
-                    { type: "DIRECT", label: "Direct Swap", show: dish.isSwappable, disabled: !loadingMyDishes && myDishes.length === 0 },
+                    { type: "DIRECT", label: "Swap Dish", show: dish.isSwappable, disabled: !loadingMyDishes && myDishes.length === 0 },
                     { type: "FREE", label: "Free", show: dish.isFree, disabled: false },
                   ].filter((t) => t.show).map(({ type, label, disabled }) => (
                     <button
                       key={type}
-                      disabled={disabled}
-              onClick={() => setSwapType(type as any)}
+                      aria-disabled={disabled}
+              onClick={() => {
+                if (disabled) {
+                  // A greyed-out Direct Swap must still explain itself —
+                  // a dead button with no feedback reads as broken.
+                  if (type === "DIRECT") toast.error("Post a dish first to offer a direct swap.");
+                  return;
+                }
+                setSwapType(type as any);
+              }}
                       className={`flex-1 py-2 rounded-xl text-sm font-bold border transition-all ${
                         swapType === type
                           ? "border-green-500 bg-green-50 text-green-700"

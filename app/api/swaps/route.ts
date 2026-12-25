@@ -3,6 +3,7 @@ import { prisma } from "@/lib/db";
 import type { Prisma } from "@prisma/client";
 import { getAuthUser, unauthorized, success, serverError, badRequest } from "@/lib/middleware";
 import { rateLimit } from "@/lib/ratelimit";
+import { validateDirectSwapOffer } from "@/lib/direct-swap";
 
 // MONEY is deliberately excluded: no payment processing is integrated, so
 // a money swap can never be settled. It is rejected, not silently accepted.
@@ -37,7 +38,8 @@ export async function GET(req: NextRequest) {
               priceCredits: true, city: true,
             },
           },
-          buyer: { select: { id: true, name: true, avatar: true } },
+          offeredDish: { select: { id: true, title: true, image: true } },
+        buyer: { select: { id: true, name: true, avatar: true } },
           cook: { select: { id: true, name: true, avatar: true } },
           rating: true,
         },
@@ -63,7 +65,7 @@ export async function POST(req: NextRequest) {
     const user = await getAuthUser(req);
     if (!user) return unauthorized();
 
-    const { dishId, type, message } = await req.json();
+    const { dishId, type, message, offeredDishId } = await req.json();
 
     if (!dishId || typeof dishId !== "string" || !type) {
       return badRequest("Dish ID and swap type are required");
@@ -108,6 +110,18 @@ export async function POST(req: NextRequest) {
 
     if (type === "DIRECT" && !dish.isSwappable) {
       return badRequest("This dish is not available for direct swap");
+    }
+    // A direct swap must offer one of the requester's own dishes in return.
+    let offeredDishIdForSwap: string | null = null;
+    if (type === "DIRECT") {
+      const offeredDish = offeredDishId ? await prisma.dish.findUnique({ where: { id: offeredDishId } }) : null;
+      const offerError = validateDirectSwapOffer({ offeredDishId, offeredDish, requestedDishId: dishId, requesterId: user.id });
+      if (offerError) return badRequest(offerError);
+      offeredDishIdForSwap = offeredDishId;
+      // The offered dish must be the requester's own (not the dish being
+      // requested), AVAILABLE and swappable. Those checks live in
+      // validateDirectSwapOffer (lib/direct-swap.ts), covered by
+      // __tests__/lib/direct-swap.test.ts.
     }
     if (type === "FREE" && !dish.isFree) {
       return badRequest("This dish is not free");
@@ -164,6 +178,7 @@ export async function POST(req: NextRequest) {
         return tx.swap.create({
           data: {
             dishId,
+          offeredDishId: offeredDishIdForSwap,
             buyerId: user.id,
             cookId: dish.cookId,
             type,
@@ -173,7 +188,8 @@ export async function POST(req: NextRequest) {
           },
           include: {
             dish: { select: { id: true, title: true, image: true } },
-            buyer: { select: { id: true, name: true, avatar: true } },
+            offeredDish: { select: { id: true, title: true, image: true } },
+        buyer: { select: { id: true, name: true, avatar: true } },
             cook: { select: { id: true, name: true, avatar: true } },
           },
         });

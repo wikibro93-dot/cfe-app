@@ -20,8 +20,8 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
     api
       .get<{ id: string; name: string }>("/auth/me")
       .then((userData) => setUser(userData as any))
-      .catch(() => {
-        logout();
+      .catch(async () => {
+        await logout();
         router.replace("/login");
       });
   }, [user, setUser, logout, router]);

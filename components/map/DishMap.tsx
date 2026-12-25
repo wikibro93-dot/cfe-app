@@ -10,6 +10,7 @@ import {
   geocodeAddress,
   reverseGeocodeAddress,
   requestLiveLocation,
+  isInPakistan,
   LIVE_LOCATION_ERROR_MESSAGE,
 } from "@/lib/geo";
 
@@ -420,7 +421,7 @@ export function DishMap({
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
           <div className="text-center">
             <MapPin size={28} className="text-stone-300 mx-auto mb-1" />
-            <p className="text-xs text-stone-400 font-medium">No dishes on map</p>
+      <p className="text-xs text-stone-400 font-medium">No dishes on map</p>
           </div>
         </div>
       )}
@@ -643,7 +644,7 @@ export function LocationPicker({
 
   useEffect(() => {
     const map = mapInstanceRef.current;
-    if (!map || !value) return;
+    if (!map || !value || !isInPakistan(value)) return;
 
     if (markerRef.current) {
       markerRef.current.setLatLng([value.lat, value.lng]);
@@ -660,6 +661,7 @@ export function LocationPicker({
 
   return (
     <div className="space-y-1.5">
+      <p className="text-xs font-medium text-stone-600">Tap the map to place your pickup pin, or use your live location — the typed address is only extra info.</p>
       <p className="text-xs text-stone-400 font-medium">
         {value ? `📍 ${value.lat.toFixed(5)}, ${value.lng.toFixed(5)}` : "Tap on map to set pickup location"}
       </p>

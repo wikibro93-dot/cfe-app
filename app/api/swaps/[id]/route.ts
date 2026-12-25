@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { prisma } from "@/lib/db";
 import { getAuthUser, unauthorized, notFound, success, serverError, badRequest, forbidden } from "@/lib/middleware";
 import { rateLimit } from "@/lib/ratelimit";
+import { canConfirmDirectSwap } from "@/lib/direct-swap";
 
 // NOTE: live Socket.IO push was removed (see lib/socket.ts) — Vercel
 // serverless cannot run a long-lived Socket.IO server, and the emit calls
@@ -18,6 +19,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       where: { id },
       include: {
         dish: true,
+        offeredDish: true,
         buyer: { select: { id: true, name: true, avatar: true, phone: true } },
         cook: { select: { id: true, name: true, avatar: true, phone: true } },
         rating: true,
@@ -58,6 +60,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         // Only cook can confirm
         if (swap.cookId !== user.id) return forbidden();
         if (swap.status !== "PENDING") return badRequest("Swap is not pending");
+      // A direct swap with no dish offered in return can never be confirmed.
+      if (!canConfirmDirectSwap(swap.type, swap.offeredDishId)) return badRequest("Direct swap has no dish offered in return — it cannot be confirmed");
 
         await prisma.swap.update({
           where: { id },

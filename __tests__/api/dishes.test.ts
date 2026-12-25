@@ -39,6 +39,18 @@ const validDish = {
   tags: ["spicy"],
 };
 
+const originalFetch = global.fetch;
+
+beforeEach(() => {
+  global.fetch = jest.fn().mockResolvedValue({
+    json: async () => ({ address: { city: "Lahore", country: "Pakistan" } }),
+  }) as unknown as typeof fetch;
+});
+
+afterEach(() => {
+  global.fetch = originalFetch;
+});
+
 describe("GET /api/dishes", () => {
   beforeEach(() => {
     resetMockPrisma();
@@ -212,6 +224,22 @@ describe("POST /api/dishes", () => {
     );
     expect(mockPrisma.user.update).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: "user-1" } })
+    );
+  });
+
+  it("stores the pin's reverse-geocoded city and country on create", async () => {
+    const res = await createPost(
+      makeReq("/api/dishes", {
+        method: "POST",
+        body: { ...validDish, latitude: 31.50963, longitude: 74.34405, city: "New York", country: "USA" },
+        user: mockUser,
+      })
+    );
+    expect(res.status).toBe(201);
+    expect(mockPrisma.dish.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ city: "Lahore", country: "Pakistan" }),
+      })
     );
   });
 

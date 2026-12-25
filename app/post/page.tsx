@@ -316,15 +316,15 @@ export default function PostPage() {
               </p>
             </div>
             <Input
-              label="Pickup address / area"
-              placeholder="Street address or neighbourhood"
+              label="Pickup address (optional — extra info)"
+              placeholder="House / street / area (optional — extra info only)"
               autoComplete="street-address"
               value={form.address}
               onChange={(e) => setForm((f) => ({ ...f, address: e.target.value }))}
             />
             <div>
               <p className="text-xs text-stone-500 mb-2">
-                Tap the map to place your pickup pin, or drag the pin to adjust it.
+                Tap the map to place your pickup pin, or use your live location in the map — typing an address above is only extra info, and you can always tap the map to correct the pin.
               </p>
               <LocationPicker
                 value={location}

@@ -15,7 +15,7 @@ import { CURRENCIES, type CurrencyCode } from "@/lib/currency";
 import Link from "next/link";
 import { signOut } from "firebase/auth";
 import { getFirebaseAuth } from "@/lib/firebase-client";
-import { isValidWhatsAppNumber, normalizeWhatsAppNumber } from "@/lib/whatsapp";
+import { isValidWhatsAppNumber, normalizeWhatsAppNumber, getWhatsAppCountryCode, splitWhatsAppNumber, combineWhatsAppNumber, getCallingCodeFromLocale } from "@/lib/whatsapp";
 
 const BADGE_EMOJI: Record<string, string> = {
   top_donor: "💚 Top Donor",
@@ -55,7 +55,8 @@ export default function ProfilePage() {
   // initialised once, before the user has loaded).
   useEffect(() => {
     if (user && !editing) {
-      setForm({ name: user.name || "", email: user.email || "", bio: user.bio || "", phone: user.phone || "" });
+      setForm({ name: user.name || "", email: user.email || "", bio: user.bio || "", phone: phoneParts.nationalNumber });
+    setPhoneCode(phoneParts.countryCode ?? "");
     }
   }, [user, editing]);
 
@@ -68,9 +69,26 @@ export default function ProfilePage() {
     enabled: !!user,
   });
 
-  const handleSave = async () => {
-    const phone = form.phone.trim();
-    if (phone && !isValidWhatsAppNumber(phone)) {
+  // WhatsApp country code, detected from the user's country — never
+// assumed. Priority: the saved country, then a dish pin's country,
+// then the device locale. When nothing is known, the user types the
+// code instead of us guessing one.
+const savedCountry = user?.country ?? currentUser?.country;
+const dishCountry = myDishes?.dishes?.find(
+  (dish: any) => dish.country && dish.country !== "Unknown"
+)?.country as string | undefined;
+const detectedCode =
+  getWhatsAppCountryCode(savedCountry ?? dishCountry) ??
+  getCallingCodeFromLocale(typeof navigator !== "undefined" ? navigator.language : null);
+const phoneParts = splitWhatsAppNumber(user?.phone, savedCountry ?? dishCountry ?? undefined);
+const displayedCode = phoneParts.countryCode ?? detectedCode;
+const [phoneCode, setPhoneCode] = useState("");
+
+const handleSave = async () => {
+    const saveCode = displayedCode ?? phoneCode;
+  const typedPhone = form.phone.trim();
+  const fullPhone = typedPhone ? combineWhatsAppNumber(saveCode, typedPhone) : "";
+    if (fullPhone && !isValidWhatsAppNumber(fullPhone)) {
       toast.error("Enter a valid WhatsApp number (digits, optional leading +)");
       return;
     }
@@ -79,7 +97,7 @@ export default function ProfilePage() {
       toast.error("Enter a valid email address");
       return;
     }
-    const normalizedPhone = phone ? normalizeWhatsAppNumber(phone) ?? "" : "";
+    const normalizedPhone = fullPhone ? normalizeWhatsAppNumber(fullPhone, saveCode || undefined) ?? "" : "";
     setSaving(true);
     try {
       const res = await fetch("/api/auth/me", {
@@ -116,7 +134,7 @@ export default function ProfilePage() {
     if (auth) {
       await signOut(auth);
     }
-    logout();
+    await logout();
     router.replace("/login");
   };
 
@@ -148,7 +166,18 @@ export default function ProfilePage() {
             <p className="text-sm text-stone-400 mt-1">No email added yet</p>
           )}
           {/* Stats */}
-          <div className="grid grid-cols-3 gap-4 mt-4 pt-4 border-t border-stone-50">
+          {currentUser && (
+          <p className="text-sm text-stone-600 mt-2">
+            {currentUser.ratingCount > 0 ? (
+              <>
+                <span className="text-amber-500">★</span> {currentUser.ratingAverage?.toFixed(1)} · {currentUser.ratingCount} {currentUser.ratingCount === 1 ? "rating" : "ratings"}
+              </>
+            ) : (
+              "No ratings yet"
+            )}
+          </p>
+        )}
+        <div className="grid grid-cols-3 gap-4 mt-4 pt-4 border-t border-stone-50">
             {[
               { label: "Dishes", value: user.totalDishes },
               { label: "Swaps", value: user.totalSwaps },
@@ -202,11 +231,30 @@ export default function ProfilePage() {
               rows={3}
               placeholder="Tell the community about yourself..."
             />
-            <Input
-              label="WhatsApp number"
-              value={form.phone}
-              onChange={(e) => setForm((f) => ({ ...f, phone: e.target.value }))}
-            />
+              <label className="block text-sm font-semibold text-stone-700 mb-1.5">WhatsApp number</label>
+<div className="flex items-center gap-2">
+  {displayedCode ? (
+    <span className="shrink-0 rounded-xl border border-stone-200 bg-stone-50 px-3 py-2.5 text-sm font-medium text-stone-700">+{displayedCode}</span>
+  ) : (
+    <input
+      type="tel"
+      inputMode="tel"
+      value={phoneCode}
+      onChange={(e) => setPhoneCode(e.target.value.replace(/[^0-9]/g, ""))}
+      placeholder="Code"
+      aria-label="Country code"
+      className="w-20 shrink-0 rounded-xl border border-stone-200 bg-white px-3 py-2.5 text-sm font-medium"
+    />
+  )}
+  <div className="flex-1 min-w-0">
+    <Input
+      value={form.phone}
+      onChange={(e) => setForm((f) => ({ ...f, phone: e.target.value }))}
+      placeholder="300 1234567"
+      inputMode="tel"
+    />
+  </div>
+</div>
             <p className="text-xs text-stone-500">
               Only shared with confirmed swap partners for pickup coordination.
             </p>
@@ -300,7 +348,7 @@ export default function ProfilePage() {
           <LogOut size={16} /> Sign Out
         </Button>
         <p className="text-center text-xs text-stone-300 pb-4">
-          CFE v1.0 · Built with ❤️ for communities everywhere
+          CFE v1.0{process.env.NEXT_PUBLIC_COMMIT_SHA ? ` · ${process.env.NEXT_PUBLIC_COMMIT_SHA}` : ""} · Built with ❤️ for communities everywhere
         </p>
       </div>
     </div>

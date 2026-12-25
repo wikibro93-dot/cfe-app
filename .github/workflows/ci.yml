@@ -28,5 +28,11 @@ jobs:
         # npm ci does not generate the Prisma Client, but the app imports it
         # from @prisma/client, so generate it before running Jest.
         run: npx prisma generate
+      - name: Type check
+        # Jest does not type-check, so a TypeScript error (an undefined
+        # name or an implicit any) used to slip through CI and fail the
+        # production build on Vercel instead. Check types here so CI
+        # catches it first.
+        run: npx tsc --noEmit
       - name: Test
         run: npm run test:ci

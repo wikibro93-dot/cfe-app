@@ -81,6 +81,7 @@ model Dish {
   ingredients  String[]
   category     DishCategory
   image        String?
+  images       String[]     @default([])
   servings     Int
   quantity     String
   unit         String       @default("servings")

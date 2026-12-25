@@ -1,0 +1,386 @@
+import {
+  expect,
+  type Browser,
+  type BrowserContext,
+  type Locator,
+  type Page,
+} from "@playwright/test";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+export const BASE_URL = process.env.E2E_BASE_URL || "http://localhost:3000";
+
+/** Liberty Chowk, Gulberg III, Lahore — the pin the geolocation tests use. */
+export const LIBERTY_CHOWK = { lat: 31.51, lng: 74.34 };
+/** Gulberg III pin used by the post/distance tests. */
+export const GULBERG_PIN = { lat: 31.512, lng: 74.343 };
+/**
+ * Lahore city centre — the app's last-resort viewer-location fallback
+ * (LAHORE_FALLBACK in lib/geo.ts). When the viewer has no device location
+ * and no saved area, distances are computed from this fixed point.
+ */
+export const LAHORE_FALLBACK = { lat: 31.5204, lng: 74.3587 };
+
+export type UserKey = "cook" | "buyer" | "noDish";
+
+export interface E2EUser {
+  id: string;
+  name: string;
+  email: string | null;
+  credits: number;
+  token: string;
+}
+
+export interface E2EState {
+  users: Record<UserKey, E2EUser>;
+}
+
+export interface DishApi {
+  id: string;
+  title: string;
+  status: string;
+  priceCredits: number;
+  latitude: number;
+  longitude: number;
+  city: string;
+  country: string;
+  image: string | null;
+  images: string[];
+  cookId: string;
+  isSwappable: boolean;
+  isFree: boolean;
+  pickupFrom: string;
+  pickupTo: string;
+}
+
+export interface SwapApi {
+  id: string;
+  dishId: string;
+  offeredDishId: string | null;
+  buyerId: string;
+  cookId: string;
+  type: string;
+  status: string;
+  creditAmount: number;
+}
+
+export interface CreditTxApi {
+  amount: number;
+  type: string;
+  description: string;
+}
+
+/**
+ * Cloudinary-shaped placeholder image URL. It passes the API's
+ * "must be a Cloudinary URL" check, but the image itself does not exist —
+ * use it only where the test asserts on attributes, never on loading.
+ * Tests that assert a photo actually renders upload a real image instead
+ * (see uploadTestImage).
+ */
+const SEED_IMAGE_PLACEHOLDER_URL =
+  "https://res.cloudinary.com/dudupfhia/image/upload/e2e/seed-dish.jpg";
+
+const TINY_PNG_BASE64 =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=";
+
+export function loadState(): E2EState {
+  const path = join(__dirname, ".e2e-state.json");
+  if (!existsSync(path)) {
+    throw new Error("E2E state file not found — global setup did not run.");
+  }
+  return JSON.parse(readFileSync(path, "utf8")) as E2EState;
+}
+
+/**
+ * A browser context signed in as the given seeded user by setting the
+ * httpOnly `cfe_token` cookie directly — no Google sign-in, ever.
+ * Pass `geolocation` to emulate a device position (with the permission
+ * granted); omit it and geolocation is denied, which is the denied path.
+ */
+export async function authedContext(
+  browser: Browser,
+  userKey: UserKey,
+  options: { geolocation?: { latitude: number; longitude: number } } = {},
+): Promise<BrowserContext> {
+  const { users } = loadState();
+  const user = users[userKey];
+  const context = await browser.newContext({
+    baseURL: BASE_URL,
+    ...(options.geolocation
+      ? { geolocation: options.geolocation, permissions: ["geolocation"] }
+      : {}),
+  });
+  await context.addCookies([
+    {
+      name: "cfe_token",
+      value: user.token,
+      url: BASE_URL,
+      path: "/",
+      httpOnly: true,
+    },
+  ]);
+  return context;
+}
+
+/** Minimal API client using the same Bearer token the app accepts. */
+export async function api<T>(
+  userKey: UserKey | null,
+  path: string,
+  init?: RequestInit,
+): Promise<{ status: number; body: T }> {
+  const { users } = loadState();
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
+  if (userKey) headers.Authorization = `Bearer ${users[userKey].token}`;
+  const res = await fetch(`${BASE_URL}${path}`, {
+    ...init,
+    headers: {
+      ...headers,
+      ...((init?.headers as Record<string, string> | undefined) ?? {}),
+    },
+  });
+  const text = await res.text();
+  let body: unknown;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    body = text;
+  }
+  return { status: res.status, body: body as T };
+}
+
+/** Pickup window starting `hoursFromNow` hours out, lasting `durationHours`. */
+export function futureWindow(
+  hoursFromNow = 26,
+  durationHours = 2,
+): { from: Date; to: Date } {
+  const from = new Date(Date.now() + hoursFromNow * 60 * 60 * 1000);
+  const to = new Date(from.getTime() + durationHours * 60 * 60 * 1000);
+  return { from, to };
+}
+
+/** A pickup window that already ended (for the past-window rejection). */
+export function pastWindow(): { from: Date; to: Date } {
+  const to = new Date(Date.now() - 60 * 60 * 1000);
+  const from = new Date(to.getTime() - 2 * 60 * 60 * 1000);
+  return { from, to };
+}
+
+/** Format a Date for a datetime-local input (local time, no seconds). */
+export function toDatetimeLocal(d: Date): string {
+  const pad = (n: number): string => String(n).padStart(2, "0");
+  return (
+    `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` +
+    `T${pad(d.getHours())}:${pad(d.getMinutes())}`
+  );
+}
+
+/**
+ * The app's Input component renders its <label> as a sibling, not an
+ * associated label, so getByLabel() cannot find it. Select the input inside
+ * the same field wrapper instead.
+ */
+export function inputByLabel(page: Page, label: string): Locator {
+  return page.locator(`div:has(> label:text-is("${label}")) input`).first();
+}
+
+/** Assert a react-hot-toast message is visible. */
+export async function expectToast(page: Page, text: string): Promise<void> {
+  await expect(page.getByText(text, { exact: false }).first()).toBeVisible({
+    timeout: 10_000,
+  });
+}
+
+/** A 1x1 transparent PNG, written to a temp file for photo-upload tests. */
+export function tinyPngPath(): string {
+  const path = join(tmpdir(), `cfe-e2e-photo-${process.pid}.png`);
+  writeFileSync(path, Buffer.from(TINY_PNG_BASE64, "base64"));
+  return path;
+}
+
+/**
+ * Upload the tiny fixture through Cloudinary's unsigned preset — the same
+ * endpoint the browser's uploadImage() uses — and return the real URL.
+ * Only for tests that assert a photo actually renders (the feed card uses
+ * next/image, which drops a broken URL from the DOM). Needs
+ * NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME (the public cloud name, set in CI).
+ */
+export async function uploadTestImage(): Promise<string> {
+  const cloudName = process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME;
+  if (!cloudName) {
+    throw new Error(
+      "NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME is not set — cannot upload test images.",
+    );
+  }
+  const form = new FormData();
+  form.append(
+    "file",
+    new Blob([Buffer.from(TINY_PNG_BASE64, "base64")], {
+      type: "image/png",
+    }),
+    "e2e-photo.png",
+  );
+  form.append("upload_preset", "cfe_dishes");
+  form.append("folder", "cfe/dishes");
+  const res = await fetch(
+    `https://api.cloudinary.com/v1_1/${cloudName}/image/upload`,
+    { method: "POST", body: form },
+  );
+  if (!res.ok) {
+    throw new Error(`Cloudinary test upload failed: HTTP ${res.status}`);
+  }
+  const data = (await res.json()) as { secure_url?: string };
+  if (
+    !data.secure_url ||
+    !data.secure_url.startsWith(`https://res.cloudinary.com/${cloudName}/`)
+  ) {
+    throw new Error("Cloudinary test upload returned no usable URL.");
+  }
+  return data.secure_url;
+}
+
+export interface DishInput {
+  title?: string;
+  priceCredits?: number;
+  latitude?: number;
+  longitude?: number;
+  image?: string | null;
+  images?: string[];
+  isSwappable?: boolean;
+  isFree?: boolean;
+}
+
+/** Create a dish through the API as the given user (bypasses the UI). */
+export async function createDishAs(
+  userKey: UserKey,
+  input: DishInput = {},
+): Promise<DishApi> {
+  const { from, to } = futureWindow(26, 2);
+  const unique = `${Date.now()}-${Math.floor(Math.random() * 10000)}`;
+  const title = input.title ?? `E2E Dish ${unique}`;
+  const image =
+    input.image !== undefined ? input.image : SEED_IMAGE_PLACEHOLDER_URL;
+  const images = input.images ?? (image ? [image] : []);
+  const { status, body } = await api<DishApi>(userKey, "/api/dishes", {
+    method: "POST",
+    body: JSON.stringify({
+      title,
+      description: "Seeded by the Playwright E2E suite.",
+      category: "MAIN_COURSE",
+      servings: 2,
+      quantity: "2",
+      priceCredits: input.priceCredits ?? 5,
+      pickupFrom: from.toISOString(),
+      pickupTo: to.toISOString(),
+      latitude: input.latitude ?? GULBERG_PIN.lat,
+      longitude: input.longitude ?? GULBERG_PIN.lng,
+      address: "House 12, Street 1, Gulberg III, Lahore",
+      city: "Lahore",
+      country: "Pakistan",
+      image,
+      images,
+      isSwappable: input.isSwappable ?? true,
+      isFree: input.isFree ?? false,
+      ingredients: [],
+      tags: [],
+    }),
+  });
+  if (status !== 201) {
+    throw new Error(
+      `createDishAs failed (HTTP ${status}): ${JSON.stringify(body).slice(0, 300)}`,
+    );
+  }
+  return body;
+}
+
+export async function getMyCredits(userKey: UserKey): Promise<number> {
+  const { status, body } = await api<{ credits: number }>(
+    userKey,
+    "/api/auth/me",
+  );
+  if (status !== 200) throw new Error(`GET /api/auth/me failed: ${status}`);
+  return body.credits;
+}
+
+export async function getCreditTransactions(
+  userKey: UserKey,
+): Promise<CreditTxApi[]> {
+  const { status, body } = await api<{
+    balance: number;
+    transactions: CreditTxApi[];
+  }>(userKey, "/api/credits");
+  if (status !== 200) throw new Error(`GET /api/credits failed: ${status}`);
+  return body.transactions;
+}
+
+export async function myDishCount(userKey: UserKey): Promise<number> {
+  const { status, body } = await api<{ dishes: DishApi[] }>(
+    userKey,
+    "/api/dishes?cookId=me",
+  );
+  if (status !== 200) {
+    throw new Error(`GET /api/dishes?cookId=me failed: ${status}`);
+  }
+  return body.dishes.length;
+}
+
+// ---------------------------------------------------------------------------
+// Distance helpers — the expected value is computed here, independently of
+// the app's lib/geo.ts. The test never imports the app's implementation:
+// the point is to check the app's number against an independent one.
+// ---------------------------------------------------------------------------
+
+export function haversineKm(
+  a: { lat: number; lng: number },
+  b: { lat: number; lng: number },
+): number {
+  const R = 6371;
+  const dLat = ((b.lat - a.lat) * Math.PI) / 180;
+  const dLng = ((b.lng - a.lng) * Math.PI) / 180;
+  const s =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos((a.lat * Math.PI) / 180) *
+      Math.cos((b.lat * Math.PI) / 180) *
+      Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(s));
+}
+
+/** Parse "1.8 km away" -> 1.8, "850 m away" -> 0.85. */
+export function parseDisplayedDistance(text: string): number {
+  const km = text.match(/([\d.]+)\s*km away/);
+  if (km) return parseFloat(km[1]);
+  const m = text.match(/(\d+)\s*m away/);
+  if (m) return parseInt(m[1], 10) / 1000;
+  throw new Error(`Could not parse a distance from ${JSON.stringify(text)}`);
+}
+
+/**
+ * Assert the distance text inside `scope` matches the independently
+ * computed expected distance within 0.1 km. Polls until it matches — the
+ * feed refetches after the viewer location changes, so the text can lag.
+ * The app shows one decimal place, so a correct value can differ from the
+ * true haversine by at most 0.05 km through rounding; 0.1 km is the bar
+ * the test enforces.
+ */
+export async function expectDistanceWithin(
+  scope: Page | Locator,
+  expectedKm: number,
+  timeout = 15_000,
+): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        const text = await scope
+          .getByText(/km away|m away/)
+          .first()
+          .textContent()
+          .catch(() => null);
+        if (text === null) return Number.NaN;
+        return Math.abs(parseDisplayedDistance(text) - expectedKm);
+      },
+      { timeout },
+    )
+    .toBeLessThanOrEqual(0.1);
+}

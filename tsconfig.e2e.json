@@ -1,1 +1,1 @@
-{"exclude":["node_modules"],"extends":"./tsconfig.json","include":["tests/e2e/**/*.ts"]}
+{"exclude":["node_modules"],"extends":"./tsconfig.json","include":["tests/e2e/**/*.ts","playwright.config.ts"]}

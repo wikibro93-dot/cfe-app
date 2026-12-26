@@ -1,0 +1,75 @@
+name: E2E
+
+# Playwright end-to-end tests: the real app (production build) against a
+# throwaway Postgres, driven by a real browser. No Google sign-in, no
+# production data, no Vercel deploy. See tests/e2e/README.md.
+#
+# The test database is a Postgres service container, NOT Neon: the app's
+# Neon adapter can only talk to Neon, so lib/db.ts switches to a plain pg
+# pool when DATABASE_ADAPTER=pg (production never sets it).
+#
+# No new dependencies are added to package.json: @playwright/test,
+# @prisma/adapter-pg and pg are installed --no-save in this job only, so
+# `npm ci` in the main CI job stays in sync with the lockfile.
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: cfe_e2e
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/cfe_e2e
+      DATABASE_ADAPTER: pg
+      # Test-only dummy secret (>= 32 chars, same rule as the app). It signs
+      # tokens for the throwaway test database only; it is not a real secret.
+      JWT_SECRET: ci-e2e-test-only-jwt-secret-0123456789abcdef
+      # Public Cloudinary cloud name (already in the production client
+      # bundle) so the real photo upload works in tests.
+      NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME: dudupfhia
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Install Playwright and the pg adapter (test-only, not saved)
+        run: |
+          npm install --no-save @playwright/test "@prisma/adapter-pg@^7" pg
+          npx playwright install chromium --with-deps
+      - name: Generate Prisma Client
+        run: npx prisma generate
+      - name: Type-check E2E tests
+        run: npx tsc --noEmit -p tsconfig.e2e.json
+      - name: Sync test schema
+        run: npx prisma db push
+      - name: Build the app
+        run: npm run build
+      - name: Run Playwright tests
+        run: npx playwright test
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: playwright-report/
+          retention-days: 7

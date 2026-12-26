@@ -24,3 +24,8 @@ yarn-error.log*
 # Prisma
 prisma/*.db
 prisma/*.db-journal
+
+# Playwright end-to-end tests
+test-results/
+playwright-report/
+tests/e2e/.e2e-state.json

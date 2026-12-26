@@ -21,7 +21,9 @@ test("sign-out sticks: no silent re-auth after navigating away", async ({
   // session does not revive.
   await page.waitForTimeout(1500);
   await page.goto(`/dish/${dish.id}`);
-  await expect(page.getByText("Sign in to request a swap")).toBeVisible();
+  // The guest prompt renders twice on the dish page, so scope to the
+  // first match (strict mode rejects a 2-element locator).
+  await expect(page.getByText("Sign in to request a swap").first()).toBeVisible();
   await expect(
     page.getByRole("button", { name: "🔄 Request Swap" }),
   ).toHaveCount(0);
@@ -49,7 +51,9 @@ test("anonymous visitor: feed and dish load, no Request Swap button", async ({
 
   await page.goto(`/dish/${dish.id}`);
   await expect(page.getByRole("heading", { name: dish.title })).toBeVisible();
-  await expect(page.getByText("Sign in to request a swap")).toBeVisible();
+  // The guest prompt renders twice on the dish page, so scope to the
+  // first match (strict mode rejects a 2-element locator).
+  await expect(page.getByText("Sign in to request a swap").first()).toBeVisible();
   await expect(
     page.getByRole("button", { name: "🔄 Request Swap" }),
   ).toHaveCount(0);

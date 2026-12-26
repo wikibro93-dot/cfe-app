@@ -115,7 +115,11 @@ export async function authedContext(
     {
       name: "cfe_token",
       value: user.token,
-      url: BASE_URL,
+      // Playwright rejects a cookie that carries both `url` and `path`
+      // ("Cookie should have either url or path") — the `domain` form is
+      // the unambiguous one. BASE_URL is always http://localhost:3000
+      // in tests, so the hostname is "localhost".
+      domain: new URL(BASE_URL).hostname,
       path: "/",
       httpOnly: true,
     },

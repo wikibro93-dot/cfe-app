@@ -150,6 +150,24 @@ describe("POST /api/swaps", () => {
     expect((await readBody(res)).message).toMatch(/already have a pending swap/);
   });
 
+  it("answers a repeat request on a reserved dish as a duplicate, not as unavailable", async () => {
+    // The first request already reserved the dish, so the dish is RESERVED
+    // by the time the same buyer submits again. The duplicate check must
+    // run before the availability check, or the buyer is told "Dish is
+    // not available" instead of the real reason.
+    mockPrisma.dish.findUnique.mockResolvedValue({ ...mockDish, status: "RESERVED", cook: { ...mockCook } });
+    mockPrisma.swap.findFirst.mockResolvedValue({ ...mockSwap });
+    const res = await createPost(
+      makeReq("/api/swaps", {
+        method: "POST",
+        body: { dishId: "dish-1", type: "FREE" },
+        user: mockUser,
+      })
+    );
+    expect(res.status).toBe(400);
+    expect((await readBody(res)).message).toMatch(/already have a pending swap/);
+  });
+
   it("rejects DIRECT for a dish that is not swappable", async () => {
     mockPrisma.dish.findUnique.mockResolvedValue({ ...mockDish, isSwappable: false, cook: mockCook });
     const res = await createPost(

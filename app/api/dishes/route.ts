@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { getAuthUser, unauthorized, success, serverError, badRequest } from "@/lib/middleware";
-import { getBoundingBox, resolveDishPlace } from "@/lib/geo";
+import { getBoundingBox, distanceFromViewer, resolveDishPlace, resolveServerViewerPoint } from "@/lib/geo";
 import { rateLimit } from "@/lib/ratelimit";
 import { toPublicDish } from "@/lib/public-feed"; import { validatePickupWindow, validatePriceCredits } from "@/lib/dish-validation";
 import { parsePickupInstant } from "@/lib/pickup-time";import { normalizeDishImages, validateDishImages } from "@/lib/dish-images";
@@ -139,8 +139,26 @@ export async function GET(req: NextRequest) {
     // coordinates or the exact pickup address for someone else's dish.
     // The cook still sees the exact address of their own dish.
     const authViewer = requester ?? (await getAuthUser(req));
+    // The displayed distance is the REAL one: it is computed here, on the
+    // server, from the dish's exact pin and the viewer's point (the device
+    // location when the client sent lat/lng, otherwise the same
+    // profile/city/Lahore fallback the client uses). The coordinates
+    // served to the client stay approximate — the distance never leaks
+    // the exact pin, it only says how far away the dish is. (The client
+    // used to compute the distance from the rounded coordinates, so a
+    // dish 1 km away showed as 2.1 km and a dish on the fallback point
+    // showed as 131 m away.)
+    const viewerPoint = resolveServerViewerPoint(
+      searchParams.has("lat") ? lat : null,
+      searchParams.has("lng") ? lng : null,
+      authViewer,
+    );
     const publicDishes = dishes.map((dish: DishWithCook) =>
-      toPublicDish(dish, { revealExactAddress: authViewer?.id === dish.cookId })
+      toPublicDish(dish, {
+        revealExactAddress: authViewer?.id === dish.cookId,
+        revealExactCoordinates: authViewer?.id === dish.cookId,
+        distanceKm: distanceFromViewer(viewerPoint, dish.latitude, dish.longitude),
+      })
     );
 
     return success({

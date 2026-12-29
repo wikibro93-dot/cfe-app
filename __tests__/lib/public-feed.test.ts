@@ -73,6 +73,32 @@ describe("toPublicDish", () => {
     expect(result.longitude).toBe(-74.01);
   });
 
+  it("reveals the exact coordinates only when asked separately", () => {
+    // The address and the pin are separate entitlements: revealing the
+    // address must not reveal the pin, and vice versa.
+    const exact = toPublicDish(dish, { revealExactCoordinates: true });
+    expect(exact.latitude).toBe(40.7128);
+    expect(exact.longitude).toBe(-74.006);
+    expect(exact.address).toBeNull();
+    const both = toPublicDish(dish, {
+      revealExactAddress: true,
+      revealExactCoordinates: true,
+    });
+    expect(both.latitude).toBe(40.7128);
+    expect(both.longitude).toBe(-74.006);
+    expect(both.address).toBe("123 Main St");
+  });
+
+  it("passes through a server-computed distance without touching coordinates", () => {
+    const result = toPublicDish(dish, { distanceKm: 1.234 });
+    expect(result.distanceKm).toBe(1.234);
+    // The distance is a radius, not a point: it is served even though the
+    // coordinates stay approximate.
+    expect(result.latitude).toBe(40.71);
+    expect(result.longitude).toBe(-74.01);
+    expect(toPublicDish(dish).distanceKm).toBeUndefined();
+  });
+
   it("keeps missing coordinates null", () => {
     const result = toPublicDish({ ...dish, latitude: null, longitude: null });
     expect(result.latitude).toBeNull();

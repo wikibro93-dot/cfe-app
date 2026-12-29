@@ -36,7 +36,12 @@ export async function reverseGeocode(lat: number, lon: number): Promise<{ city: 
   try {
     const res = await fetch(
       `https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lon}&format=json&addressdetails=1`,
-      { headers: { "User-Agent": "CommunityFoodExchange/1.0" } }
+      {
+        headers: { "User-Agent": "CommunityFoodExchange/1.0" },
+        // A hung lookup must never hang dish creation: 8 s, then the
+        // caller falls back to the profile/client-sent place.
+        signal: AbortSignal.timeout(8000),
+      }
     );
     const data = await res.json();
     return {
@@ -73,7 +78,9 @@ export async function reverseGeocodeAddress(lat: number, lon: number): Promise<s
   if (!token) return null;
   try {
     const res = await fetch(
-      `${MAPBOX_GEOCODING_BASE}/${lon},${lat}.json?access_token=${encodeURIComponent(token)}&country=pk&proximity=74.3587,31.5204&bbox=60.9,23.7,77.85,37.1&limit=5`
+      `${MAPBOX_GEOCODING_BASE}/${lon},${lat}.json?access_token=${encodeURIComponent(token)}&country=pk&proximity=74.3587,31.5204&bbox=60.9,23.7,77.85,37.1&limit=5`,
+      // A hung lookup must never hang the caller: 8 s, then null.
+      { signal: AbortSignal.timeout(8000) }
     );
     if (!res.ok) return null;
     const data = await res.json();
@@ -192,7 +199,10 @@ export async function geocodeAddress(
   for (const query of candidates) {
     try {
       const res = await fetch(
-        `${MAPBOX_GEOCODING_BASE}/${encodeURIComponent(query)}.json?access_token=${encodeURIComponent(token)}&country=pk&proximity=74.3587,31.5204&bbox=60.9,23.7,77.85,37.1&limit=5`
+        `${MAPBOX_GEOCODING_BASE}/${encodeURIComponent(query)}.json?access_token=${encodeURIComponent(token)}&country=pk&proximity=74.3587,31.5204&bbox=60.9,23.7,77.85,37.1&limit=5`,
+        // A hung lookup must never hang the caller: 8 s, then the next
+        // (shorter) candidate is tried.
+        { signal: AbortSignal.timeout(8000) }
       );
       if (!res.ok) continue;
       const data = await res.json();
@@ -289,6 +299,41 @@ export function resolveViewerLocationWithFallback(
     return { point: CITY_CENTERS[cityKey], source: "city" };
   }
 return { point: LAHORE_FALLBACK, source: "fallback" };
+}
+
+/**
+ * Server-side mirror of resolveViewerLocationWithFallback, for API routes
+ * that need the viewer's point to compute the exact distance to a dish.
+ *
+ * The client sends its device point as lat/lng query params when it has
+ * one (the feed does after "Enable location", the detail page does when
+ * the store holds one); otherwise the server reproduces the same fallback
+ * chain from the signed-in user's profile — saved coordinates, then the
+ * saved city centre, then Lahore city centre. Anonymous viewers have no
+ * profile, so they land on the Lahore fallback, exactly as the client
+ * does. The point is used ONLY to compute distanceKm; it is never sent
+ * back to the client.
+ */
+export function resolveServerViewerPoint(
+  queryLat: number | null | undefined,
+  queryLng: number | null | undefined,
+  user?: (SavedArea & { city?: string | null }) | null
+): GeoPoint {
+  if (
+    typeof queryLat === "number" &&
+    typeof queryLng === "number" &&
+    Number.isFinite(queryLat) &&
+    Number.isFinite(queryLng)
+  ) {
+    return { lat: queryLat, lng: queryLng };
+  }
+  const resolved = resolveViewerLocation(null, user);
+  if (resolved) return resolved;
+  const cityKey = user?.city?.trim().toLowerCase();
+  if (cityKey && CITY_CENTERS[cityKey]) {
+    return CITY_CENTERS[cityKey];
+  }
+  return LAHORE_FALLBACK;
 }
 
   // Dish place from the pin (launch fix, 24 Dec 2026): the post/edit forms

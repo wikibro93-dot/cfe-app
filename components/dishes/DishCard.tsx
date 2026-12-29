@@ -25,6 +25,13 @@ interface DishCardProps {
     pickupTo: string;
     latitude: number;
     longitude: number;
+    /**
+     * Exact distance (km) from the viewer, computed server-side from the
+     * dish's true pin. Present on feed/detail responses; when absent (an
+     * older payload, or the map-bounds response) the card falls back to
+     * the client-side computation from the served coordinates.
+     */
+    distanceKm?: number | null;
     city: string;
     address?: string;
     isSwappable: boolean;
@@ -70,9 +77,12 @@ export function DishCard({ dish }: DishCardProps) {
   const [imageError, setImageError] = useState(false);
 
   // P4: distance from the viewer — device location first, then the saved
-  // area, then the viewer's saved city centre (never an error).
+  // area, then the viewer's saved city centre (never an error). The API
+  // already computed the real distance from the dish's exact pin
+  // (distanceKm); the client-side computation from the served (rounded)
+  // coordinates is only the fallback for payloads without it.
   const viewerLocation = resolveViewerLocationWithFallback(userLocation, user).point;
-  const distance = distanceFromViewer(viewerLocation, dish.latitude, dish.longitude);
+  const distance = dish.distanceKm ?? distanceFromViewer(viewerLocation, dish.latitude, dish.longitude);
 
   const firstImage = firstDishImage(dish); const isHot = dish._count && dish._count.swaps >= 2;
 

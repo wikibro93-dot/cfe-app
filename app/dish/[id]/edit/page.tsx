@@ -34,7 +34,7 @@ export default function EditDishPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const queryClient = useQueryClient();
-  const { userLocation, user } = useAppStore();
+  const { userLocation, user, setUser } = useAppStore();
   const fileRef = useRef<HTMLInputElement>(null);
   const [form, setForm] = useState({
     title: "",
@@ -60,6 +60,35 @@ export default function EditDishPage() {
   const [loading, setLoading] = useState(false);
   const [location, setLocation] = useState<{ lat: number; lng: number } | null>(null);
   const [geocodedArea, setGeocodedArea] = useState<{ city: string; country: string } | null>(null);
+
+  // The edit route has no AuthGuard, and the store starts empty on a fresh
+  // load (fresh tab, cleared site data, or a first visit straight to this
+  // URL): without loading the session here, user is null and the ownership
+  // check below wrongly shows "You can only edit your own dishes" for the
+  // cook's own dish. Same fix as the dish detail page (B6). The ownership
+  // gate waits for this check, so it never flashes the wrong message
+  // while /api/auth/me is in flight.
+  const [sessionChecked, setSessionChecked] = useState(!!user);
+  useEffect(() => {
+    if (user) {
+      setSessionChecked(true);
+      return;
+    }
+    let cancelled = false;
+    fetch("/api/auth/me", { credentials: "same-origin" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled) return;
+        if (data) setUser(data as any);
+        setSessionChecked(true);
+      })
+      .catch(() => {
+        if (!cancelled) setSessionChecked(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user, setUser]);
 
   const loadDish = async () => {
     const res = await fetch(`/api/dishes/${id}`);
@@ -181,7 +210,7 @@ export default function EditDishPage() {
     }
   };
 
-  if (isLoading) {
+  if (isLoading || !sessionChecked) {
     return (
       <div className="min-h-screen bg-stone-50 p-4">
         <div className="space-y-4">

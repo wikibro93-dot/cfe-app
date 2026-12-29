@@ -56,6 +56,14 @@ export type PublicDish<T extends DishWithLocation> = Omit<
   latitude: number | null;
   longitude: number | null;
   address: string | null;
+  /**
+   * Exact haversine distance (km) from the viewer to the dish's TRUE pin,
+   * computed server-side by the route. Present when the route computed it.
+   * The distance is a radius, not a point: it says how far away the dish
+   * is without leaking the exact pin, so it is safe to serve to every
+   * viewer while the coordinates themselves stay approximate.
+   */
+  distanceKm?: number | null;
 };
 
 /**
@@ -63,17 +71,37 @@ export type PublicDish<T extends DishWithLocation> = Omit<
  * coordinates for map display and no exact pickup address, unless the
  * caller explicitly opts in after checking the viewer is entitled to it.
  * All other fields pass through unchanged.
+ *
+ * Two separate entitlements: revealExactAddress (the typed address line)
+ * and revealExactCoordinates (the true pin). The coordinates stay
+ * approximate even when the address is revealed — the cook editing their
+ * own dish is the case that needs the true pin (a rounded pin pre-filled
+ * into the edit form would drag the dish ~1 km on every save), so routes
+ * pass revealExactCoordinates only for the cook (and, on the detail
+ * route, for a confirmed swap participant — the same entitlement as the
+ * address). The distance shown to every viewer is the real one via
+ * distanceKm, computed server-side from the true pin.
  */
 export function toPublicDish<T extends DishWithLocation>(
   dish: T,
-  options?: { revealExactAddress?: boolean },
+  options?: {
+    revealExactAddress?: boolean;
+    revealExactCoordinates?: boolean;
+    distanceKm?: number | null;
+  },
 ): PublicDish<T> {
   const revealExactAddress = options?.revealExactAddress ?? false;
+  const revealExactCoordinates = options?.revealExactCoordinates ?? false;
   return {
     ...dish, images: getDishImages(dish as { image?: string | null; images?: string[] | null }),
-    latitude: approximateCoordinate(dish.latitude ?? null),
-    longitude: approximateCoordinate(dish.longitude ?? null),
+    latitude: revealExactCoordinates
+      ? (dish.latitude ?? null)
+      : approximateCoordinate(dish.latitude ?? null),
+    longitude: revealExactCoordinates
+      ? (dish.longitude ?? null)
+      : approximateCoordinate(dish.longitude ?? null),
     address: revealExactAddress ? (dish.address ?? null) : null,
+    ...(options?.distanceKm !== undefined ? { distanceKm: options.distanceKm } : {}),
   };
 }
 

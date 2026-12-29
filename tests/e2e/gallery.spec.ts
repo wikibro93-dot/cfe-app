@@ -8,6 +8,10 @@ import {
 test("dish with 3 photos shows thumbnails that switch the main photo", async ({
   browser,
 }) => {
+  // 180s, not the 60s default: three Cloudinary uploads at 9-28s each
+  // through the VM's proxy (measured 29 Dec). CI uploads take ~2s, so
+  // this only buys headroom on slow networks.
+  test.setTimeout(180_000);
   // Real uploads: the detail page uses plain <img> tags, but the test
   // asserts real photo URLs so a broken gallery cannot hide behind
   // placeholder attributes.
@@ -57,6 +61,11 @@ test("dish with 3 photos shows thumbnails that switch the main photo", async ({
 test("one-photo dish shows no thumbnails; feed card shows the first photo", async ({
   browser,
 }) => {
+  // 180s, not the 60s default: the Cloudinary upload takes 9-28s
+  // through the VM's proxy (measured 29 Dec), and the feed card then
+  // waits on the image optimizer. CI uploads take ~2s, so this only
+  // buys headroom on slow networks.
+  test.setTimeout(180_000);
   const image = await uploadTestImage();
   const title = `E2E Single Photo ${Date.now()}`;
   const dish = await createDishAs("cook", { title, images: [image], image });

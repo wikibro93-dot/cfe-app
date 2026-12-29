@@ -155,6 +155,47 @@ export async function api<T>(
   return { status: res.status, body: body as T };
 }
 
+/**
+ * The place Nominatim reports for a pin, fetched independently by the
+ * test — the same endpoint and the same address-field fallback chain the
+ * app's own reverseGeocode() uses (lib/geo.ts). The /post form has no
+ * City/Country inputs to read the place from, so the post tests check the
+ * stored dish against this instead of a hardcoded place name (Nominatim
+ * calls this spot "لاہور کینٹ", not "Lahore"). Callers must assert the
+ * returned city is not "Unknown" first, so a Nominatim outage fails the
+ * test loudly instead of passing vacuously.
+ */
+export async function expectedPlaceForPin(
+  latitude: number,
+  longitude: number,
+): Promise<{ city: string; country: string }> {
+  const res = await fetch(
+    `https://nominatim.openstreetmap.org/reverse?lat=${latitude}&lon=${longitude}&format=json&addressdetails=1`,
+    {
+      headers: { "User-Agent": "CommunityFoodExchange/1.0" },
+      signal: AbortSignal.timeout(15_000),
+    },
+  );
+  const data = (await res.json()) as {
+    address?: Record<string, string | undefined>;
+  };
+  const a = data.address ?? {};
+  return {
+    city:
+      a.city ||
+      a.municipality ||
+      a.town ||
+      a.village ||
+      a.city_district ||
+      a.suburb ||
+      a.county ||
+      a.state_district ||
+      a.state ||
+      "Unknown",
+    country: a.country || "Unknown",
+  };
+}
+
 /** Pickup window starting `hoursFromNow` hours out, lasting `durationHours`. */
 export function futureWindow(
   hoursFromNow = 26,
@@ -191,9 +232,13 @@ export function inputByLabel(page: Page, label: string): Locator {
 }
 
 /** Assert a react-hot-toast message is visible. */
-export async function expectToast(page: Page, text: string): Promise<void> {
+export async function expectToast(
+  page: Page,
+  text: string,
+  timeout = 10_000,
+): Promise<void> {
   await expect(page.getByText(text, { exact: false }).first()).toBeVisible({
-    timeout: 10_000,
+    timeout,
   });
 }
 
@@ -218,20 +263,48 @@ export async function uploadTestImage(): Promise<string> {
       "NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME is not set — cannot upload test images.",
     );
   }
-  const form = new FormData();
-  form.append(
-    "file",
-    new Blob([Buffer.from(TINY_PNG_BASE64, "base64")], {
-      type: "image/png",
-    }),
-    "e2e-photo.png",
-  );
-  form.append("upload_preset", "cfe_dishes");
-  form.append("folder", "cfe/dishes");
-  const res = await fetch(
-    `https://api.cloudinary.com/v1_1/${cloudName}/image/upload`,
-    { method: "POST", body: form },
-  );
+  // The upload itself is test setup, not the thing under test — and the
+  // network path to Cloudinary resets intermittently, so retry a few
+  // times instead of failing the whole test on one dropped connection.
+  // The form is built fresh per attempt: a failed fetch may consume it.
+  let res: Response | null = null;
+  let lastError: unknown = null;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const form = new FormData();
+    form.append(
+      "file",
+      new Blob([Buffer.from(TINY_PNG_BASE64, "base64")], {
+        type: "image/png",
+      }),
+      "e2e-photo.png",
+    );
+    form.append("upload_preset", "cfe_dishes");
+    form.append("folder", "cfe/dishes");
+    try {
+      res = await fetch(
+        `https://api.cloudinary.com/v1_1/${cloudName}/image/upload`,
+        {
+          method: "POST",
+          body: form,
+          // No timeout, no retry: a hung socket would stall the whole
+          // test until the test timeout. 45s per attempt — uploads
+          // through the VM's proxy legitimately take 3-28s (measured
+          // 29 Dec), so a 10s cap aborts real uploads, and a 30s cap
+          // still loses the slowest ones.
+          signal: AbortSignal.timeout(45_000),
+        },
+      );
+      break;
+    } catch (error) {
+      lastError = error;
+      if (attempt < 2) await new Promise((r) => setTimeout(r, 1000 * attempt));
+    }
+  }
+  if (!res) {
+    throw new Error(
+      `Cloudinary test upload failed after 2 attempts: ${lastError}`,
+    );
+  }
   if (!res.ok) {
     throw new Error(`Cloudinary test upload failed: HTTP ${res.status}`);
   }

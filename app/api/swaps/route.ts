@@ -85,6 +85,19 @@ export async function POST(req: NextRequest) {
     });
 
     if (!dish) return badRequest("Dish not found");
+    if (dish.cookId === user.id) return badRequest("You cannot swap your own dish");
+
+    // A repeat request for a dish you already have a pending swap on is a
+    // duplicate, not an availability problem — and it must be answered as
+    // one. The first request already reserved the dish, so the status
+    // check below would answer "Dish is not available" and hide the real
+    // reason. Check the duplicate first; a different buyer hitting the
+    // reserved dish still gets "Dish is not available" below.
+    const existingSwap = await prisma.swap.findFirst({
+      where: { dishId, buyerId: user.id, status: "PENDING" },
+    });
+    if (existingSwap) return badRequest("You already have a pending swap for this dish");
+
         // A dish whose pickup window has already closed must never be swapped.
     // Flip it to EXPIRED so it stops appearing as available, and reject.
     if (dish.pickupTo && dish.pickupTo < new Date()) {
@@ -98,13 +111,6 @@ export async function POST(req: NextRequest) {
       );
     }
     if (dish.status !== "AVAILABLE") return badRequest("Dish is not available");
-    if (dish.cookId === user.id) return badRequest("You cannot swap your own dish");
-
-    // Check for existing pending swap
-    const existingSwap = await prisma.swap.findFirst({
-      where: { dishId, buyerId: user.id, status: "PENDING" },
-    });
-    if (existingSwap) return badRequest("You already have a pending swap for this dish");
 
     let creditAmount = 0;
 

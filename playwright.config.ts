@@ -31,6 +31,13 @@ export default defineConfig({
     baseURL: BASE_URL,
     trace: "on-first-retry",
     screenshot: "only-on-failure",
+    // Local runs only: this VM reaches the internet through an egress
+    // proxy that intercepts TLS with its own CA, which Chromium does not
+    // trust — without this, every external request from the browser
+    // (Cloudinary uploads, map tiles) fails with ERR_CERT_AUTHORITY_INVALID
+    // and the post flow can never complete. CI runners have direct
+    // internet and never set this. Opt in with E2E_IGNORE_HTTPS_ERRORS=1.
+    ignoreHTTPSErrors: process.env.E2E_IGNORE_HTTPS_ERRORS === "1",
   },
   webServer: {
     command: "npm start",

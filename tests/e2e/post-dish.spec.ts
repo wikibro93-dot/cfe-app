@@ -5,6 +5,7 @@ import {
   createDishAs,
   expectDistanceWithin,
   expectToast,
+  expectedPlaceForPin,
   futureWindow,
   GULBERG_PIN,
   haversineKm,
@@ -18,6 +19,11 @@ import {
 test("post a dish with a photo appears in the feed with times, address and distance", async ({
   browser,
 }) => {
+  // 180s, not the 60s default: the browser's Cloudinary upload alone
+  // takes 9-28s through the VM's proxy (measured 29 Dec), and the post
+  // then waits on the server's reverse-geocode too. CI uploads take ~2s,
+  // so this only buys headroom on slow networks.
+  test.setTimeout(180_000);
   const { from, to } = futureWindow(26, 2);
   const title = `E2E Biryani ${Date.now()}`;
   const context = await authedContext(browser, "cook", {
@@ -44,14 +50,19 @@ test("post a dish with a photo appears in the feed with times, address and dista
   // Place the pin with the live-location button (geolocation is overridden
   // to Gulberg III in this context).
   await page.getByRole("button", { name: "Use my live location" }).click();
-  await expect(page.getByText(/^📍 /)).toHaveText(
+  // /^📍 \d/ selects the pin readout only: the page also has a
+  // "📍 Pickup Location" heading, so /^📍 / matches two elements.
+  await expect(page.getByText(/^📍 \d/)).toHaveText(
     `📍 ${GULBERG_PIN.lat.toFixed(5)}, ${GULBERG_PIN.lng.toFixed(5)}`,
   );
 
   // Photo: a real upload to Cloudinary (public cloud name in CI env).
   await page.locator('input[type="file"]').first().setInputFiles(tinyPngPath());
   await page.getByRole("button", { name: "🍽️ Post Dish" }).click();
-  await expectToast(page, "Dish posted! 🎉");
+  // 60s, not the 10s default: the browser's Cloudinary upload alone
+  // takes 9-28s through the VM's proxy (measured 29 Dec), and the post
+  // then waits on the server's reverse-geocode too.
+  await expectToast(page, "Dish posted! 🎉", 60_000);
   await expect(page).toHaveURL(/\/feed/);
 
   // Feed card shows the new dish with its photo and a real distance.
@@ -79,15 +90,21 @@ test("post a dish with a photo appears in the feed with times, address and dista
   );
 
   // The pin's place was stored: city/country come from the pin, not the
-  // profile (the seeded cook has no saved city/country).
+  // profile (the seeded cook has no saved city/country). Checked against
+  // an independent Nominatim lookup for the pin, not a hardcoded name.
   const { body } = await api<{ dishes: DishApi[] }>(
     "cook",
     "/api/dishes?cookId=me",
   );
   const dish = body.dishes.find((d) => d.title === title);
   expect(dish).toBeDefined();
-  expect(dish!.city).toBe("Lahore");
-  expect(dish!.country).toBe("Pakistan");
+  const expectedPlace = await expectedPlaceForPin(
+    GULBERG_PIN.lat,
+    GULBERG_PIN.lng,
+  );
+  expect(expectedPlace.city).not.toBe("Unknown");
+  expect(dish!.city).toBe(expectedPlace.city);
+  expect(dish!.country).toBe(expectedPlace.country);
   expect(Math.abs(dish!.latitude - GULBERG_PIN.lat)).toBeLessThan(0.001);
   expect(Math.abs(dish!.longitude - GULBERG_PIN.lng)).toBeLessThan(0.001);
 
@@ -110,28 +127,59 @@ test("edit dish on a fresh load opens pre-filled (no warmed cache)", async ({
   await page.goto(`/dish/${dish.id}/edit`);
   await expect(page.getByRole("heading", { name: "Edit Dish" })).toBeVisible();
   await expect(inputByLabel(page, "Dish Name *")).toHaveValue(title);
-  await expect(page.getByText(/^📍 /)).toHaveText(
+  await expect(page.getByText(/^📍 \d/)).toHaveText(
     `📍 ${dish.latitude.toFixed(5)}, ${dish.longitude.toFixed(5)}`,
   );
 
   // Move the pin by tapping the map, save, and confirm the new pin stuck.
   const map = page.locator(".leaflet-container").first();
   await expect(map).toBeVisible();
+  // Scroll first: mouse.click() does not scroll, and the map sits below
+  // the fold — without this the tap lands outside the viewport.
+  await map.scrollIntoViewIfNeeded();
   const box = await map.boundingBox();
   if (!box) throw new Error("Edit map has no bounding box");
   await page.mouse.click(box.x + box.width * 0.75, box.y + box.height * 0.7);
-  const pinAfterTap = await page.getByText(/^📍 /).textContent();
+  const pinAfterTap = await page.getByText(/^📍 \d/).textContent();
   expect(pinAfterTap).not.toBe(
     `📍 ${dish.latitude.toFixed(5)}, ${dish.longitude.toFixed(5)}`,
   );
-  await page.getByRole("button", { name: "💾 Save Changes" }).click();
+  // The tap moves the pin into a new neighbourhood; the reverse-geocode
+  // fills City/Country from the new pin. Wait for that lookup to land
+  // (the pin readout changes immediately, the place fields lag behind
+  // it), then capture what the form shows — Nominatim's wording for this
+  // spot ("لاہور کینٹ") is its own, so the test asserts the round-trip,
+  // not a hardcoded place name. The server re-derives the place from the
+  // same Nominatim lookup on save. (The dish's stored city is already
+  // "لاہور کینٹ" before the tap — both pins sit in Lahore Cantt — so
+  // waiting for the value to *change* would wait forever.)
+  await page
+    .waitForLoadState("networkidle", { timeout: 15_000 })
+    .catch(() => {});
+  const cityInput = inputByLabel(page, "City");
+  const countryInput = inputByLabel(page, "Country");
+  const cityAfterTap = await cityInput.inputValue();
+  const countryAfterTap = await countryInput.inputValue();
+  // dispatchEvent, not click(): after scroll-into-view the Save button
+  // sits under the fixed bottom nav, which intercepts pointer events
+  // (the click then waits forever). dispatchEvent fires the button's own
+  // handler — the same handler a real tap reaches once the user scrolls
+  // the button clear of the nav.
+  await page
+    .getByRole("button", { name: "💾 Save Changes" })
+    .dispatchEvent("click");
   await expectToast(page, "Dish updated! 🎉");
-  await expect(page).toHaveURL(new RegExp(`/dish/${dish.id}$`));
+  // 30s, not the 10s default: the navigation commits after the detail
+  // page's RSC payload loads, and that can lag when the server/proxy is
+  // slow (the save itself already succeeded — the toast proves it).
+  await expect(page).toHaveURL(new RegExp(`/dish/${dish.id}$`), {
+    timeout: 30_000,
+  });
 
   const { body: updated } = await api<DishApi>("cook", `/api/dishes/${dish.id}`);
   expect(Math.abs(updated.latitude - dish.latitude)).toBeGreaterThan(0.001);
-  expect(updated.city).toBe("Lahore");
-  expect(updated.country).toBe("Pakistan");
+  expect(updated.city).toBe(cityAfterTap);
+  expect(updated.country).toBe(countryAfterTap);
 
   await context.close();
 });

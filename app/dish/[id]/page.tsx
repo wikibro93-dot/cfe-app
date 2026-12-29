@@ -53,10 +53,16 @@ export default function DishDetailPage() {
   const [loadingMyDishes, setLoadingMyDishes] = useState(false);
 
   const { data: dish, isLoading } = useQuery({
-    queryKey: ["dish", id],
+    queryKey: ["dish", id, userLocation?.lat, userLocation?.lng],
     queryFn: async () => {
       // Auth is the httpOnly cookie — no token header is sent.
-      const res = await fetch(`/api/dishes/${id}`, { credentials: "same-origin" });
+      // The viewer point goes along when the device location is known, so
+      // the API can return the real distance (distanceKm); without it the
+      // server reproduces the same profile/city/Lahore fallback.
+      const params = userLocation
+        ? `?lat=${userLocation.lat}&lng=${userLocation.lng}`
+        : "";
+      const res = await fetch(`/api/dishes/${id}${params}`, { credentials: "same-origin" });
       if (!res.ok) throw new Error("Dish not found");
       return res.json();
     },
@@ -125,9 +131,12 @@ export default function DishDetailPage() {
   const canSwap = isAvailable && !isOwnDish;
 
   // P4: distance from the viewer — device location first, then the saved
-  // area, then the viewer's saved city centre (never an error).
+  // area, then the viewer's saved city centre (never an error). The API
+  // already computed the real distance from the dish's exact pin
+  // (distanceKm); the client-side computation from the served (rounded)
+  // coordinates is only the fallback for payloads without it.
   const viewerLocation = resolveViewerLocationWithFallback(userLocation, user).point;
-  const distance = distanceFromViewer(viewerLocation, dish.latitude, dish.longitude);
+  const distance = dish.distanceKm ?? distanceFromViewer(viewerLocation, dish.latitude, dish.longitude);
 
   return (
     <div className="min-h-screen bg-stone-50 pb-24">

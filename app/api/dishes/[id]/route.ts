@@ -4,7 +4,7 @@ import { getCookRatingStats } from "@/lib/ratings";
 import { getAuthUser, unauthorized, notFound, success, serverError, badRequest, forbidden } from "@/lib/middleware";
 import { rateLimit } from "@/lib/ratelimit";
 import { canRevealExactAddress, toPublicDish } from "@/lib/public-feed"; import { effectivePriceCredits, validateDishInput } from "@/lib/dish-validation";
-import { resolveDishPlace } from "@/lib/geo";
+import { distanceFromViewer, resolveDishPlace, resolveServerViewerPoint } from "@/lib/geo";
 import { parsePickupInstant } from "@/lib/pickup-time";
 import { normalizeDishImages, validateDishImages } from "@/lib/dish-images";
 
@@ -50,16 +50,32 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 
     // Public feed preview (B3): the exact pickup address is revealed
     // only to the cook or an authenticated swap participant; everyone
-    // else gets approximate coordinates and no address.
+    // else gets approximate coordinates and no address. The same
+    // entitlement governs the exact coordinates: the cook editing their
+    // own dish must see the true pin, or every save would drag it to the
+    // rounded point. The distance is always the real one, computed here
+    // from the exact pin (see the list route) — the client sends its
+    // device point as lat/lng when it has one.
     const user = await getAuthUser(req);
     const cookRatingStats = await getCookRatingStats(dish.cookId);
     Object.assign(dish, {
       cookRatingAverage: cookRatingStats.ratingAverage,
       cookRatingCount: cookRatingStats.ratingCount,
     });
+    const { searchParams } = new URL(req.url);
+    const qLat = parseFloat(searchParams.get("lat") ?? "");
+    const qLng = parseFloat(searchParams.get("lng") ?? "");
+    const viewerPoint = resolveServerViewerPoint(
+      Number.isFinite(qLat) ? qLat : null,
+      Number.isFinite(qLng) ? qLng : null,
+      user,
+    );
+    const revealExact = canRevealExactAddress({ userId: user?.id ?? null, dish });
     return success(
       toPublicDish(dish, {
-        revealExactAddress: canRevealExactAddress({ userId: user?.id ?? null, dish }),
+        revealExactAddress: revealExact,
+        revealExactCoordinates: revealExact,
+        distanceKm: distanceFromViewer(viewerPoint, dish.latitude, dish.longitude),
       })
     );
   } catch (error) {

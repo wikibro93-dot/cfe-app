@@ -54,9 +54,12 @@ describe("public feed preview (B3)", () => {
 
       expect(res.status).toBe(200);
       expect(body.dishes[0].address).toBe("123 Main St");
-      // Coordinates stay approximate even for the cook.
-      expect(body.dishes[0].latitude).toBe(40.71);
-      expect(body.dishes[0].longitude).toBe(-74.01);
+      // The cook gets the EXACT pin, not the approximate one: the edit
+      // form pre-fills from these coordinates, and a rounded pin would
+      // drag the dish ~1 km on every save. Everyone else still gets
+      // approximate coordinates (see the anonymous tests above).
+      expect(body.dishes[0].latitude).toBe(40.7128);
+      expect(body.dishes[0].longitude).toBe(-74.006);
     });
   });
 

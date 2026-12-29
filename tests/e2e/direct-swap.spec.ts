@@ -27,7 +27,13 @@ test("direct swap with no dish to offer shows the alert instead of a dead button
   // itself instead of looking broken (the 25 Dec fix).
   const swapDishButton = page.getByRole("button", { name: "Swap Dish" });
   await expect(swapDishButton).toHaveAttribute("aria-disabled", "true");
-  await swapDishButton.click();
+  // dispatchEvent, not click(): a real user CAN tap an aria-disabled button
+  // (that is the whole point of the fix — the tap shows the alert), but
+  // Playwright's actionability gate treats aria-disabled as disabled, and
+  // a force-click lands on whatever sits under the button after
+  // scroll-into-view — here the fixed bottom nav, whose Credits link the
+  // click then follows. dispatchEvent fires the button's own handler.
+  await swapDishButton.dispatchEvent("click");
   await expectToast(page, "Post a dish first to offer a direct swap.");
 
   // Nothing was requested.

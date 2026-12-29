@@ -69,7 +69,12 @@ test("full credits swap loop moves credits exactly once; double submit creates n
   await cookPage.getByRole("button", { name: "Confirm Swap" }).click();
   await expectToast(cookPage, "Swap confirmed");
   // WhatsApp handover appears once confirmed (the buyer has a phone number).
-  await expect(cookPage.locator('a[href^="https://wa.me/"]')).toBeVisible();
+  // Scope to the chat link by name: the swap page also has a "Share
+  // location on WhatsApp" link (wa.me/?text=...), so a bare
+  // a[href^="https://wa.me/"] matches two elements and fails strict mode.
+  await expect(
+    cookPage.getByRole("link", { name: "Chat on WhatsApp" }),
+  ).toBeVisible();
 
   // Either party confirms pickup; the cook is paid exactly once.
   await cookPage.getByRole("button", { name: "Confirm Pickup" }).click();

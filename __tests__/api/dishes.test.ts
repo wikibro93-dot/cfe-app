@@ -115,6 +115,47 @@ describe("GET /api/dishes", () => {
     expect(call.where.longitude).toBeDefined();
   });
 
+  it("applies the radius filter around the Lahore fallback without device location", async () => {
+    // Guest with no location: the box is centred on Lahore city centre
+    // (31.5204, 74.3587) — the same fallback the distance display uses —
+    // so a 1 km radius excludes a dish 269 km away.
+    await listGet(makeReq("/api/dishes?radius=1"));
+    const where = mockPrisma.dish.findMany.mock.calls[0][0].where;
+    expect(where.latitude.gte).toBeCloseTo(31.5114, 3);
+    expect(where.latitude.lte).toBeCloseTo(31.5294, 3);
+    expect(where.longitude.gte).toBeCloseTo(74.3481, 3);
+    expect(where.longitude.lte).toBeCloseTo(74.3693, 3);
+  });
+
+  it("applies the radius around the sent coordinates when lat/lng are present", async () => {
+    await listGet(makeReq("/api/dishes?lat=31.52&lng=74.35&radius=1"));
+    const where = mockPrisma.dish.findMany.mock.calls[0][0].where;
+    expect(where.latitude.gte).toBeCloseTo(31.511, 3);
+    expect(where.latitude.lte).toBeCloseTo(31.529, 3);
+    expect(where.longitude.gte).toBeCloseTo(74.3394, 3);
+    expect(where.longitude.lte).toBeCloseTo(74.3606, 3);
+  });
+
+  it("applies the radius around the signed-in user's saved coordinates", async () => {
+    // mockUser's profile carries latitude 40.71, longitude -74.0.
+    await listGet(makeReq("/api/dishes?radius=1", { user: mockUser }));
+    const where = mockPrisma.dish.findMany.mock.calls[0][0].where;
+    expect(where.latitude.gte).toBeCloseTo(40.701, 3);
+    expect(where.latitude.lte).toBeCloseTo(40.719, 3);
+    expect(where.longitude.gte).toBeCloseTo(-74.0119, 3);
+    expect(where.longitude.lte).toBeCloseTo(-73.9881, 3);
+  });
+
+  it("does not radius-filter a plain list or a cook-scoped list without coordinates", async () => {
+    await listGet(makeReq("/api/dishes"));
+    expect(mockPrisma.dish.findMany.mock.calls[0][0].where.latitude).toBeUndefined();
+    await listGet(makeReq("/api/dishes?cookId=me", { user: mockUser }));
+    const where = mockPrisma.dish.findMany.mock.calls[1][0].where;
+    expect(where.cookId).toBe("user-1");
+    expect(where.latitude).toBeUndefined();
+    expect(where.longitude).toBeUndefined();
+  });
+
   it("lets a cook see all of their own dishes with ?cookId=me", async () => {
     const res = await listGet(makeReq("/api/dishes?cookId=me", { user: mockUser }));
     expect(res.status).toBe(200);

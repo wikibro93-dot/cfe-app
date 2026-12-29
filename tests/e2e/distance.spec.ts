@@ -121,6 +121,13 @@ test("no viewer location: the distance falls back to Lahore city centre (and the
   // The "Enable location" banner is still showing: no viewer location
   // was used.
   await expect(page.getByText("Enable location").first()).toBeVisible();
+  // The radius filter now applies around the fallback point too, so a
+  // dish >5 km from Lahore centre is hidden at the default 5 km radius
+  // — widen it to 10 km first. (This also proves the slider works with
+  // no device location at all.)
+  await page.getByRole("button", { name: "Filters" }).click();
+  await page.locator('input[type="range"]').fill("10");
+  await expect(page.locator('input[type="range"]')).toHaveValue("10");
   const card = page.locator('a[href^="/dish/"]', { hasText: dish.title }).first();
   await expect(card).toBeVisible();
   await expectDistanceWithin(card, expectedFallback);

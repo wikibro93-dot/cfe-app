@@ -184,3 +184,19 @@ export function shouldShowWhatsAppButton(args: {
     (args.status === "CONFIRMED" || args.status === "PICKED_UP")
   );
 }
+
+/**
+ * The pickup-location share button ("Share location on WhatsApp") is shown
+ * only once the swap is CONFIRMED, PICKED_UP or COMPLETED — never while
+ * merely REQUESTED. The button shares a Google Maps link to the dish's
+ * exact pickup pin and address, so showing it on a pending swap would let
+ * either party forward the cook's exact home pin to anyone on WhatsApp
+ * before the swap is confirmed. Unlike shouldShowWhatsAppButton it also
+ * covers COMPLETED: after completion the parties already share the
+ * location, so sharing it again is harmless.
+ */
+export function shouldShowLocationShare(status: string): boolean {
+  return (
+    status === "CONFIRMED" || status === "PICKED_UP" || status === "COMPLETED"
+  );
+}

@@ -10,7 +10,6 @@ import {
   geocodeAddress,
   reverseGeocodeAddress,
   requestLiveLocation,
-  isInPakistan,
   LIVE_LOCATION_ERROR_MESSAGE,
 } from "@/lib/geo";
 
@@ -136,11 +135,14 @@ export function DishMap({
         mapInstanceRef.current = null;
       }
 
-      const mapCenter = center ?? userLocation ?? { lat: 33.6938, lng: 73.0652 };
+      // No hard-coded city default: with no centre and no device location
+      // the map opens on a world view, not on any one city.
+      const mapCenter = center ?? userLocation ?? { lat: 20, lng: 0 };
+      const initialZoom = center || userLocation ? zoom : 2;
 
       const map = L.map(mapRef.current!, {
         center: [mapCenter.lat, mapCenter.lng],
-        zoom,
+        zoom: initialZoom,
         zoomControl: true,
         attributionControl: true,
       });
@@ -472,7 +474,7 @@ export function LocationPicker({
   // resolves as a whole, so geocodeAddress() retries with progressively
   // shorter suffixes (e.g. "Gulberg III, Lahore" for
   // "TEST - Street 1, Gulberg III, Lahore"). When nothing resolves, say so
-  // clearly instead of silently staying on the Islamabad default — the pin
+  // clearly instead of silently staying on a default centre — the pin
   // can still be placed by tapping the map.
   useEffect(() => {
     const query = (address ?? "").trim();
@@ -548,11 +550,14 @@ export function LocationPicker({
     // Default markers need the same local icon fix (see leafletSetup).
     fixLeafletIcons();
 
-    const initialCenter = value ?? { lat: 33.6938, lng: 73.0652 };
+    // No hard-coded city default: with no pin yet the picker opens on a
+    // world view, not on any one city. The pin is placed by tapping the
+    // map, by the typed address lookup, or by "Use my live location".
+    const initialCenter = value ?? { lat: 20, lng: 0 };
 
     const map = L.map(mapRef.current!, {
       center: [initialCenter.lat, initialCenter.lng],
-      zoom: 15,
+      zoom: value ? 15 : 2,
     });
 
     L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
@@ -644,7 +649,7 @@ export function LocationPicker({
 
   useEffect(() => {
     const map = mapInstanceRef.current;
-    if (!map || !value || !isInPakistan(value)) return;
+    if (!map || !value) return;
 
     if (markerRef.current) {
       markerRef.current.setLatLng([value.lat, value.lng]);

@@ -21,8 +21,9 @@ import { dirname, join } from "node:path";
  * Seeded users deliberately have NO saved city, country or coordinates:
  * - dish city/country must come from the pin's reverse-geocode, never from
  *   a profile fallback, so the post/edit tests prove the pin pipeline;
- * - the distance fallback is then always the Lahore city centre, which the
- *   distance tests assert exactly.
+ * - with no device location and no saved area, no distance is shown and
+ *   the radius filter does not run, so the distance tests assert exactly
+ *   that (there is no city-centre fallback any more).
  */
 const STATE_PATH = join(__dirname, ".e2e-state.json");
 

@@ -10,7 +10,6 @@ import {
   GULBERG_PIN,
   haversineKm,
   inputByLabel,
-  LAHORE_FALLBACK,
   tinyPngPath,
   toDatetimeLocal,
   type DishApi,
@@ -66,15 +65,21 @@ test("post a dish with a photo appears in the feed with times, address and dista
   await expect(page).toHaveURL(/\/feed/);
 
   // Feed card shows the new dish with its photo and a real distance.
+  // The cook's device location is the pin itself (geolocation is
+  // overridden to Gulberg III in this context), so enable location on
+  // the feed first — with no location enabled the card shows no distance
+  // at all — then the distance is 0 m: viewer and pin are the same point.
   const card = page.locator('a[href^="/dish/"]', { hasText: title }).first();
   await expect(card).toBeVisible();
+  await page.getByRole("button", { name: "Enable", exact: true }).click();
+  await expectToast(page, "Location updated!");
   await expect(card.locator(`img[alt="${title}"]`)).toHaveAttribute(
     "src",
     /res\.cloudinary\.com/,
   );
   await expectDistanceWithin(
     card,
-    haversineKm(LAHORE_FALLBACK, GULBERG_PIN),
+    haversineKm(GULBERG_PIN, GULBERG_PIN),
   );
 
   // Detail page: title, times, address, distance.
@@ -86,7 +91,7 @@ test("post a dish with a photo appears in the feed with times, address and dista
   ).toBeVisible();
   await expectDistanceWithin(
     page,
-    haversineKm(LAHORE_FALLBACK, GULBERG_PIN),
+    haversineKm(GULBERG_PIN, GULBERG_PIN),
   );
 
   // The pin's place was stored: city/country come from the pin, not the

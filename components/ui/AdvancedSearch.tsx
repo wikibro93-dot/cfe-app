@@ -51,9 +51,16 @@ interface AdvancedSearchProps {
   filters: SearchFilters;
   onChange: (f: SearchFilters) => void;
   resultCount?: number;
+  /**
+   * True when no viewer point exists at all (no device location and no
+   * saved profile coordinates): the radius slider cannot filter then,
+   * so it is disabled with an explanation instead of silently doing
+   * nothing.
+   */
+  radiusDisabled?: boolean;
 }
 
-export function AdvancedSearch({ filters, onChange, resultCount }: AdvancedSearchProps) {
+export function AdvancedSearch({ filters, onChange, resultCount, radiusDisabled }: AdvancedSearchProps) {
   const [panelOpen, setPanelOpen] = useState(false);
   const { setRadius } = useAppStore();
 
@@ -175,12 +182,16 @@ export function AdvancedSearch({ filters, onChange, resultCount }: AdvancedSearc
               type="range"
               min={1} max={50} step={1}
               value={filters.radius}
+              disabled={radiusDisabled}
               onChange={(e) => update({ radius: parseInt(e.target.value) })}
-              className="w-full accent-green-600"
+              className="w-full accent-green-600 disabled:opacity-40"
             />
             <div className="flex justify-between text-[10px] text-stone-400 mt-1">
               <span>1 km</span><span>25 km</span><span>50 km</span>
             </div>
+            {radiusDisabled && (
+              <p className="text-[11px] text-stone-400 mt-1">Enable location to filter by distance.</p>
+            )}
           </div>
 
           {/* Price range */}

@@ -2,10 +2,10 @@ import { test, expect } from "@playwright/test";
 import {
   authedContext,
   createDishAs,
+  expectDistanceUnavailable,
   expectDistanceWithin,
   expectToast,
   haversineKm,
-  LAHORE_FALLBACK,
 } from "./helpers";
 
 /**
@@ -17,11 +17,10 @@ import {
  * How the viewer location is sourced (read from lib/geo.ts + the feed):
  * device geolocation first — but only after the viewer taps "Enable
  * location" on the feed, never on page load — then the viewer's saved
- * profile coordinates, then their saved city centre, and finally Lahore
- * city centre (31.5204, 74.3587) as a last resort. It never returns null,
- * so a distance is always shown. The fallback test below asserts that
- * exact behaviour: with no viewer location at all, the distance shown is
- * the distance from Lahore city centre.
+ * profile coordinates, then nothing. There is no city fallback: with no
+ * viewer location at all, no distance is shown ("Distance unavailable")
+ * and the radius filter does not run, so the dish stays visible at the
+ * default radius.
  */
 
 test("~1 km apart: feed and detail show the real distance from the enabled viewer location", async ({
@@ -48,8 +47,9 @@ test("~1 km apart: feed and detail show the real distance from the enabled viewe
   const card = page.locator('a[href^="/dish/"]', { hasText: dish.title }).first();
   await expect(card).toBeVisible();
 
-  // Before enabling location, the fallback (Lahore centre) distance is shown.
-  await expectDistanceWithin(card, haversineKm(LAHORE_FALLBACK, dishPin));
+  // Before enabling location, no distance is shown at all — the app must
+  // not measure from a guessed place.
+  await expectDistanceUnavailable(card);
 
   // Enable the emulated device location; the distance must become the real one.
   await page.getByRole("button", { name: "Enable", exact: true }).click();
@@ -65,7 +65,7 @@ test("~1 km apart: feed and detail show the real distance from the enabled viewe
 test("~8 km apart: feed (radius widened) and detail show the real distance", async ({
   browser,
 }) => {
-  const dishPin = { lat: 31.5204, lng: 74.3587 }; // Lahore centre
+  const dishPin = { lat: 31.5204, lng: 74.3587 };
   const viewer = { lat: 31.45, lng: 74.3587 }; // ~7.8 km south of the pin
   const dish = await createDishAs("cook", {
     title: `E2E Distance 8km ${Date.now()}`,
@@ -84,8 +84,8 @@ test("~8 km apart: feed (radius widened) and detail show the real distance", asy
   const card = page.locator('a[href^="/dish/"]', { hasText: dish.title }).first();
   await expect(card).toBeVisible();
 
-  // The dish sits exactly on the fallback point, so the fallback distance is 0 m.
-  await expectDistanceWithin(card, 0);
+  // Before enabling location, no distance is shown — not even "0 m".
+  await expectDistanceUnavailable(card);
 
   // Enable the emulated device location. The dish is 7.8 km away — outside
   // the default 5 km feed radius — so widen the radius to 10 km first.
@@ -102,17 +102,15 @@ test("~8 km apart: feed (radius widened) and detail show the real distance", asy
   await context.close();
 });
 
-test("no viewer location: the distance falls back to Lahore city centre (and the page does not crash)", async ({
+test("no viewer location: no distance is shown and the dish is NOT radius-filtered out", async ({
   browser,
 }) => {
   const dishPin = { lat: 31.45, lng: 74.3 };
   const dish = await createDishAs("cook", {
-    title: `E2E Distance Fallback ${Date.now()}`,
+    title: `E2E Distance NoLocation ${Date.now()}`,
     latitude: dishPin.lat,
     longitude: dishPin.lng,
   });
-  const expectedFallback = haversineKm(LAHORE_FALLBACK, dishPin);
-  expect(expectedFallback).toBeGreaterThan(5);
 
   // Fresh context, no geolocation at all, user with no saved area.
   const context = await authedContext(browser, "noDish");
@@ -121,19 +119,20 @@ test("no viewer location: the distance falls back to Lahore city centre (and the
   // The "Enable location" banner is still showing: no viewer location
   // was used.
   await expect(page.getByText("Enable location").first()).toBeVisible();
-  // The radius filter now applies around the fallback point too, so a
-  // dish >5 km from Lahore centre is hidden at the default 5 km radius
-  // — widen it to 10 km first. (This also proves the slider works with
-  // no device location at all.)
-  await page.getByRole("button", { name: "Filters" }).click();
-  await page.locator('input[type="range"]').fill("10");
-  await expect(page.locator('input[type="range"]')).toHaveValue("10");
+  // With no viewer location the radius filter does not run, so the dish
+  // is visible at the default 5 km radius even though it is far from any
+  // city centre — and the radius slider says so.
   const card = page.locator('a[href^="/dish/"]', { hasText: dish.title }).first();
   await expect(card).toBeVisible();
-  await expectDistanceWithin(card, expectedFallback);
+  await expectDistanceUnavailable(card);
+  await page.getByRole("button", { name: "Filters" }).click();
+  await expect(
+    page.getByText("Enable location to filter by distance."),
+  ).toBeVisible();
+  await expect(page.locator('input[type="range"]')).toBeDisabled();
 
   await page.goto(`/dish/${dish.id}`);
   await expect(page.getByRole("heading", { name: dish.title })).toBeVisible();
-  await expectDistanceWithin(page, expectedFallback);
+  await expectDistanceUnavailable(page);
   await context.close();
 });

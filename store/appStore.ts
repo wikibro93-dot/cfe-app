@@ -36,6 +36,9 @@ interface AppState {
   language: Language;
   currency: CurrencyCode;
   userLocation: { lat: number; lng: number } | null;
+  /** Epoch ms when userLocation was obtained — a fix older than
+      VIEWER_LOCATION_STALE_MS (5 min) must be re-fetched, never reused. */
+  userLocationAt: number | null;
   radius: number; // km
   notificationCount: number;
   
@@ -56,13 +59,15 @@ export const useAppStore = create<AppState>()(
       language: "en",
       currency: "USD",
       userLocation: null,
+      userLocationAt: null,
       radius: 5,
       notificationCount: 0,
       
       setUser: (user) => set({ user }),
       setLanguage: (language) => set({ language }),
       setCurrency: (currency) => set({ currency }),
-      setUserLocation: (userLocation) => set({ userLocation }),
+      setUserLocation: (userLocation) =>
+        set({ userLocation, userLocationAt: userLocation ? Date.now() : null }),
       setRadius: (radius) => set({ radius }),
       setNotificationCount: (notificationCount) => set({ notificationCount }),
       updateCredits: (credits) =>
@@ -90,6 +95,7 @@ export const useAppStore = create<AppState>()(
         currency: state.currency,
         radius: state.radius,
         userLocation: state.userLocation,
+        userLocationAt: state.userLocationAt,
       }),
     }
   )

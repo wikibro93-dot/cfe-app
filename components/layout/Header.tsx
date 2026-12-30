@@ -29,7 +29,9 @@ export function Header({ title, showLocation, rightAction }: HeaderProps) {
           {showLocation && user?.city && (
             <div className="flex items-center gap-1 text-xs text-stone-400 font-medium">
               <MapPin size={10} />
-              <span>{user.city}{user.country ? `, ${user.country}` : ""}</span>
+              {/* Saved profile area, labelled as such — never presented as
+                  the device/GPS position. */}
+              <span>Saved area: {user.city}{user.country ? `, ${user.country}` : ""}</span>
             </div>
           )}
         </div>

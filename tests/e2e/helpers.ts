@@ -16,11 +16,11 @@ export const LIBERTY_CHOWK = { lat: 31.51, lng: 74.34 };
 /** Gulberg III pin used by the post/distance tests. */
 export const GULBERG_PIN = { lat: 31.512, lng: 74.343 };
 /**
- * Lahore city centre — the app's last-resort viewer-location fallback
- * (LAHORE_FALLBACK in lib/geo.ts). When the viewer has no device location
- * and no saved area, distances are computed from this fixed point.
+ * A viewer point used by the distance tests as the emulated device
+ * location — an explicit point, never a hard-coded city fallback. When
+ * the viewer has no device location and no saved area, the app shows no
+ * distance at all ("Distance unavailable") and does not radius-filter.
  */
-export const LAHORE_FALLBACK = { lat: 31.5204, lng: 74.3587 };
 
 export type UserKey = "cook" | "buyer" | "noDish";
 
@@ -460,4 +460,33 @@ export async function expectDistanceWithin(
       { timeout },
     )
     .toBeLessThanOrEqual(0.1);
+}
+
+/**
+ * Assert the scope shows NO distance ("Distance unavailable") — the
+ * viewer has no device location and no saved area, so the app must not
+ * measure from a guessed place. Polls: the feed refetches after the
+ * viewer location changes, so the text can lag.
+ */
+export async function expectDistanceUnavailable(
+  scope: Page | Locator,
+  timeout = 15_000,
+): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        const unavailable = await scope
+          .getByText("Distance unavailable")
+          .first()
+          .count();
+        if (unavailable > 0) return 0;
+        const any = await scope
+          .getByText(/km away|m away/)
+          .first()
+          .count();
+        return any > 0 ? 1 : -1;
+      },
+      { timeout },
+    )
+    .toBe(0);
 }

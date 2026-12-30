@@ -55,7 +55,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     // own dish must see the true pin, or every save would drag it to the
     // rounded point. The distance is always the real one, computed here
     // from the exact pin (see the list route) — the client sends its
-    // device point as lat/lng when it has one.
+    // device point as lat/lng when it has one; with no viewer point at
+    // all the distance is null and the client shows it as unavailable.
     const user = await getAuthUser(req);
     const cookRatingStats = await getCookRatingStats(dish.cookId);
     Object.assign(dish, {

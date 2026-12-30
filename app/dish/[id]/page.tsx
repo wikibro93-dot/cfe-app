@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/Button";
 import { ShareWhatsAppLocation } from "@/components/ShareWhatsAppLocation";
 import { Input } from "@/components/ui/Input";
 import { formatPickupDayLabel, formatPickupRange } from "@/lib/pickup-time";
-import { distanceFromViewer, formatDistance, resolveViewerLocationWithFallback } from "@/lib/geo";
+import { distanceFromViewer, formatDistance, describeViewerLocationSource, resolveViewerLocation } from "@/lib/geo";
 import toast from "react-hot-toast";
 import Link from "next/link";
 import dynamic from "next/dynamic";
@@ -58,7 +58,8 @@ export default function DishDetailPage() {
       // Auth is the httpOnly cookie — no token header is sent.
       // The viewer point goes along when the device location is known, so
       // the API can return the real distance (distanceKm); without it the
-      // server reproduces the same profile/city/Lahore fallback.
+      // server uses the signed-in user's saved profile coordinates, or
+      // returns no distance at all — never a distance from a guessed place.
       const params = userLocation
         ? `?lat=${userLocation.lat}&lng=${userLocation.lng}`
         : "";
@@ -131,12 +132,13 @@ export default function DishDetailPage() {
   const canSwap = isAvailable && !isOwnDish;
 
   // P4: distance from the viewer — device location first, then the saved
-  // area, then the viewer's saved city centre (never an error). The API
-  // already computed the real distance from the dish's exact pin
-  // (distanceKm); the client-side computation from the served (rounded)
-  // coordinates is only the fallback for payloads without it.
-  const viewerLocation = resolveViewerLocationWithFallback(userLocation, user).point;
-  const distance = dish.distanceKm ?? distanceFromViewer(viewerLocation, dish.latitude, dish.longitude);
+  // profile area. The API already computed the real distance from the
+  // dish's exact pin (distanceKm); the client-side computation from the
+  // served (rounded) coordinates is only the fallback for payloads
+  // without it. With no viewer point at all the distance is null and the
+  // page says so — never a distance from a guessed place.
+  const viewerLocation = resolveViewerLocation(userLocation, user);
+  const distance = dish.distanceKm ?? distanceFromViewer(viewerLocation?.point ?? null, dish.latitude, dish.longitude);
 
   return (
     <div className="min-h-screen bg-stone-50 pb-24">
@@ -204,11 +206,21 @@ export default function DishDetailPage() {
           ))}
         </div>
 
-        {/* Distance (P4): only the distance is shown, never the exact address. */}
-        {distance !== null && (
+        {/* Distance (P4): only the distance is shown, never the exact address.
+            With no viewer point the distance is unavailable — said plainly,
+            with the source labelled when it is shown. */}
+        {distance !== null ? (
           <div className="flex items-center gap-1.5 text-sm text-stone-600">
             <MapPin size={14} className="text-green-600" />
             <span className="font-semibold">{formatDistance(distance)}</span>
+            {viewerLocation && (
+              <span className="text-xs text-stone-400">({describeViewerLocationSource(viewerLocation.source)})</span>
+            )}
+          </div>
+        ) : (
+          <div className="flex items-center gap-1.5 text-sm text-stone-500">
+            <MapPin size={14} className="text-stone-400" />
+            <span>Distance unavailable — enable location to see how far this dish is.</span>
           </div>
         )}
 

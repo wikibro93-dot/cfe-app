@@ -55,7 +55,7 @@ async function fetchDishesByBounds(bounds: { north: number; south: number; east:
 }
 
 export default function FeedPage() {
-  const { user, userLocation, userLocationAt, setUserLocation, radius, setRadius } = useAppStore();
+  const { user, userLocation, userLocationApproximate, userLocationAt, setUserLocation, radius, setRadius } = useAppStore();
   const [filters, setFilters] = useState<SearchFilters>(DEFAULT_FILTERS);
   const [viewMode, setViewMode] = useState<"grid" | "map">("grid");
   const [locating, setLocating] = useState(false);
@@ -68,7 +68,7 @@ export default function FeedPage() {
   // location, the signed-in user's saved profile coordinates, or nothing.
   // There is no city fallback any more — with no viewer point, distances
   // are unavailable and the radius filter does not run.
-  const viewerLocation = resolveViewerLocation(userLocation, user);
+  const viewerLocation = resolveViewerLocation(userLocation, user, userLocationApproximate);
 
   // Grid view: use radius-based API. The radius is sent ONLY when a real
   // viewer point exists (device location, or the signed-in user's saved
@@ -104,17 +104,26 @@ export default function FeedPage() {
   // message per failure: a blocked permission tells the user how to
   // re-enable it in browser settings (the browser will not re-prompt on
   // its own), a missing GPS fix says to retry outdoors, a timeout says
-  // to try again. The request is high-accuracy and never served from
-  // cache, so the fix is the device's real, current position.
+  // to try again outdoors or near a window — and the banner offers a
+  // visible Retry instead of going dead. The request is high-accuracy
+  // (30 s) with one low-accuracy retry on timeout, and never served from
+  // cache, so the fix is the device's real, current position; a retry
+  // fix is labelled approximate, never presented as exact GPS.
+  // While a fetch is in progress the button reads "Locating…" so the
+  // user knows it is working, not stuck.
   const handleLocate = useCallback(async () => {
     if (!navigator.geolocation) { toast.error("Geolocation not supported"); return; }
     setLocating(true);
     try {
       const loc = await requestLiveLocation();
-      setUserLocation({ lat: loc.latitude, lng: loc.longitude });
+      setUserLocation({ lat: loc.latitude, lng: loc.longitude }, loc.approximate);
       setLocating(false);
       setLocationError(null);
-      toast.success("Location updated!");
+      toast.success(
+        loc.approximate
+          ? "Location updated — approximate fix (network), not exact GPS"
+          : "Location updated!"
+      );
     } catch (err) {
       setLocating(false);
       const message = err instanceof Error ? err.message : "Couldn't get your location";
@@ -137,7 +146,7 @@ export default function FeedPage() {
     let cancelled = false;
     requestLiveLocation()
       .then((loc) => {
-        if (!cancelled) setUserLocation({ lat: loc.latitude, lng: loc.longitude });
+        if (!cancelled) setUserLocation({ lat: loc.latitude, lng: loc.longitude }, loc.approximate);
       })
       .catch(() => {
         if (!cancelled) setUserLocation(null);
@@ -251,14 +260,20 @@ export default function FeedPage() {
                 </p>
               )}
             </div>
-            <Button size="sm" onClick={handleLocate} loading={locating}>Enable</Button>
+            <Button size="sm" onClick={handleLocate} loading={locating}>
+              {locating ? "Locating…" : locationError ? "Retry" : "Enable"}
+            </Button>
           </div>
         )}
 
-        {/* Which point the distances come from — visible, never silent. */}
+        {/* Which point the distances come from — visible, never silent.
+            An approximate (network-retry) fix is labelled as such. */}
         {userLocation && (
           <p className="text-xs text-stone-400 font-medium mb-4 flex items-center gap-1">
-            <MapPin size={11} /> Distances from your device location
+            <MapPin size={11} />{" "}
+            {userLocationApproximate
+              ? "Distances from your approximate device location (network fix — not exact GPS)"
+              : "Distances from your device location"}
           </p>
         )}
 

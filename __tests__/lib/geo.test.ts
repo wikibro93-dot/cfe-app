@@ -1,4 +1,5 @@
 import {
+  describeViewerLocationSource,
   distanceFromViewer,
   formatDistance,
   getBoundingBox,
@@ -98,6 +99,15 @@ describe("resolveViewerLocation", () => {
     expect(
       resolveViewerLocation(null, { city: "Unknown City" } as never)
     ).toBeNull();
+  });
+
+  it("labels a low-accuracy retry fix as device-approximate, never exact", () => {
+    expect(
+      resolveViewerLocation({ lat: 31.5, lng: 74.3 }, { latitude: 33.7, longitude: 73.1 }, true)
+    ).toEqual({ point: { lat: 31.5, lng: 74.3 }, source: "device-approximate" });
+    expect(describeViewerLocationSource("device-approximate")).toBe(
+      "from your approximate device location (network fix, not exact GPS)"
+    );
   });
 
   it("returns null when the saved area is incomplete", () => {

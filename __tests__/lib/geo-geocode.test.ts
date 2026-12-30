@@ -201,14 +201,26 @@ describe("requestLiveLocation", () => {
     });
   });
 
-  function mockGeolocation(impl: (success: PositionCallback, error: PositionErrorCallback) => void) {
+  function mockGeolocation(
+    impl: (
+      success: PositionCallback,
+      error: PositionErrorCallback,
+      options?: PositionOptions
+    ) => void
+  ) {
+    const fn = jest.fn(impl);
     Object.defineProperty(navigator, "geolocation", {
-      value: { getCurrentPosition: jest.fn(impl) },
+      value: { getCurrentPosition: fn },
       configurable: true,
     });
-
+    return fn;
   }
-  it("resolves with the device position once", async () => {
+
+  function positionError(code: number) {
+    return { code, message: "mock error" } as GeolocationPositionError;
+  }
+
+  it("resolves with the device position once, exact (not approximate)", async () => {
     mockGeolocation((success) =>
       success({
         coords: { latitude: 31.51676, longitude: 74.3491 } as GeolocationCoordinates,
@@ -217,27 +229,63 @@ describe("requestLiveLocation", () => {
     await expect(requestLiveLocation()).resolves.toEqual({
       latitude: 31.51676,
       longitude: 74.3491,
+      approximate: false,
     });
   });
 
-  it("rejects with a distinct message when the position is denied", async () => {
-    mockGeolocation((_success, error) =>
-      error({ code: 1, message: "denied" } as GeolocationPositionError)
+  it("asks for a high-accuracy fix with a 30 s timeout", async () => {
+    const fn = mockGeolocation((success) =>
+      success({
+        coords: { latitude: 31.51676, longitude: 74.3491 } as GeolocationCoordinates,
+      } as GeolocationPosition)
     );
+    await requestLiveLocation();
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(fn.mock.calls[0][2]).toEqual({
+      enableHighAccuracy: true,
+      timeout: 30000,
+      maximumAge: 0,
+    });
+  });
+
+  it("rejects with a distinct message when the position is denied, without retrying", async () => {
+    const fn = mockGeolocation((_success, error) => error(positionError(1)));
     await expect(requestLiveLocation()).rejects.toThrow(LIVE_LOCATION_DENIED_MESSAGE);
+    expect(fn).toHaveBeenCalledTimes(1);
   });
 
-  it("rejects with a distinct message when no GPS fix is available", async () => {
-    mockGeolocation((_success, error) =>
-      error({ code: 2, message: "unavailable" } as GeolocationPositionError)
-    );
+  it("rejects with a distinct message when no GPS fix is available, without retrying", async () => {
+    const fn = mockGeolocation((_success, error) => error(positionError(2)));
     await expect(requestLiveLocation()).rejects.toThrow(LIVE_LOCATION_UNAVAILABLE_MESSAGE);
+    expect(fn).toHaveBeenCalledTimes(1);
   });
 
-  it("rejects with a distinct message when the request times out", async () => {
-    mockGeolocation((_success, error) =>
-      error({ code: 3, message: "timeout" } as GeolocationPositionError)
-    );
+  it("retries once at low accuracy on timeout and resolves approximate", async () => {
+    const fn = mockGeolocation((_success, error, options) => {
+      if (options?.enableHighAccuracy) {
+        error(positionError(3));
+        return;
+      }
+      _success({
+        coords: { latitude: 31.52, longitude: 74.35 } as GeolocationCoordinates,
+      } as GeolocationPosition);
+    });
+    await expect(requestLiveLocation()).resolves.toEqual({
+      latitude: 31.52,
+      longitude: 74.35,
+      approximate: true,
+    });
+    expect(fn).toHaveBeenCalledTimes(2);
+    expect(fn.mock.calls[1][2]).toEqual({
+      enableHighAccuracy: false,
+      timeout: 15000,
+      maximumAge: 0,
+    });
+  });
+
+  it("rejects with the timeout message when the retry also times out", async () => {
+    const fn = mockGeolocation((_success, error) => error(positionError(3)));
     await expect(requestLiveLocation()).rejects.toThrow(LIVE_LOCATION_TIMEOUT_MESSAGE);
+    expect(fn).toHaveBeenCalledTimes(2);
   });
 });

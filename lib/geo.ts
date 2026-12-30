@@ -118,8 +118,10 @@ export type GeoPoint = { lat: number; lng: number };
 /** A viewer profile location, as stored on the user record. */
 export type SavedArea = { latitude?: number | null; longitude?: number | null };
 
-/** Where the viewer point came from — shown in the UI, never silent. */
-export type ViewerLocationSource = "device" | "profile";
+/** Where the viewer point came from — shown in the UI, never silent. A
+    low-accuracy retry fix is its own source: distances measured from it
+    must be labelled approximate, never presented as exact GPS. */
+export type ViewerLocationSource = "device" | "device-approximate" | "profile";
 
 /** A resolved viewer point, with its source attached. */
 export type ViewerLocation = { point: GeoPoint; source: ViewerLocationSource };
@@ -137,6 +139,9 @@ export function isViewerLocationStale(
 
 /** Human-readable source label for the distance display. */
 export function describeViewerLocationSource(source: ViewerLocationSource): string {
+  if (source === "device-approximate") {
+    return "from your approximate device location (network fix, not exact GPS)";
+  }
   return source === "device"
     ? "from your device location"
     : "from your saved profile area";
@@ -163,9 +168,18 @@ export function formatDistance(distanceKm: number): string {
  */
 export function resolveViewerLocation(
   userLocation: GeoPoint | null | undefined,
-  user?: SavedArea | null
+  user?: SavedArea | null,
+  // True when the device point came from the low-accuracy retry (a
+  // network/cell fix, not GPS): the source is labelled approximate so a
+  // coarse distance is never presented as exact.
+  approximate: boolean = false
 ): ViewerLocation | null {
-  if (userLocation) return { point: userLocation, source: "device" };
+  if (userLocation) {
+    return {
+      point: userLocation,
+      source: approximate ? "device-approximate" : "device",
+    };
+  }
   if (typeof user?.latitude === "number" && typeof user?.longitude === "number") {
     return { point: { lat: user.latitude, lng: user.longitude }, source: "profile" };
   }
@@ -281,42 +295,102 @@ export const LIVE_LOCATION_DENIED_MESSAGE =
   "Location is blocked for this site \u2014 allow location in your browser's site settings, then try again";
 export const LIVE_LOCATION_UNAVAILABLE_MESSAGE =
   "Your device couldn't get a GPS fix \u2014 try again outdoors with a clear view of the sky";
+/**
+ * A real phone GPS fix routinely takes longer than 10 seconds — indoors
+ * or on weak signal the first high-accuracy attempt times out before the
+ * receiver locks on. That is what the user hit on his phone: permission
+ * allowed, fetch dead, no position. So the high-accuracy attempt gets
+ * 30 seconds, and a timeout retries once at low accuracy (a network/cell
+ * fix, ~15 s): a coarse position is better than none, and it is labelled
+ * approximate in the UI, never presented as exact GPS.
+ */
+export const LIVE_LOCATION_HIGH_ACCURACY_TIMEOUT_MS = 30000;
+export const LIVE_LOCATION_LOW_ACCURACY_TIMEOUT_MS = 15000;
 export const LIVE_LOCATION_TIMEOUT_MESSAGE =
-  "Getting your location timed out \u2014 try again";
+  "GPS couldn't get a fix in 30 seconds \u2014 try again outdoors or near a window";
+
+/** A device position, with whether it came from the low-accuracy retry. */
+export type LiveLocationResult = {
+  latitude: number;
+  longitude: number;
+  approximate: boolean;
+};
+
+function requestPosition(
+  options: PositionOptions
+): Promise<GeolocationPosition> {
+  return new Promise((resolve, reject) => {
+    navigator.geolocation.getCurrentPosition(resolve, reject, options);
+  });
+}
+
+function geolocationErrorMessage(error: GeolocationPositionError): string {
+  // Numeric codes, not error.PERMISSION_DENIED: the constants are
+  // instance properties on a real GeolocationPositionError, but
+  // mocks and some browsers don't carry them. 1 = denied,
+  // 2 = position unavailable, 3 = timeout.
+  if (error.code === 1) return LIVE_LOCATION_DENIED_MESSAGE;
+  if (error.code === 2) return LIVE_LOCATION_UNAVAILABLE_MESSAGE;
+  if (error.code === 3) return LIVE_LOCATION_TIMEOUT_MESSAGE;
+  return LIVE_LOCATION_ERROR_MESSAGE;
+}
 
 /**
- * Request the device's current position exactly once, at high accuracy.
+ * Request the device's current position, at high accuracy first.
  * Never called automatically on page load — only from the cook's explicit
  * "Use my live location" tap (or the feed's "Enable location" tap).
- * Rejects with a distinct message per failure: denied, unavailable, or
- * timed out — never one generic message for all three.
+ *
+ * On a high-accuracy TIMEOUT only, retry once at low accuracy
+ * (enableHighAccuracy: false, 15 s) and resolve with approximate: true.
+ * A denied permission or an unavailable position is rejected at once —
+ * retrying those cannot help. Rejects with a distinct message per
+ * failure: denied, unavailable, or timed out — never one generic
+ * message for all three.
  */
-export function requestLiveLocation(timeoutMs = 10000): Promise<{ latitude: number; longitude: number }> {
+export function requestLiveLocation(
+  timeoutMs: number = LIVE_LOCATION_HIGH_ACCURACY_TIMEOUT_MS
+): Promise<LiveLocationResult> {
   return new Promise((resolve, reject) => {
     if (typeof navigator === "undefined" || !navigator.geolocation) {
-      reject(new Error("Live location isn't available in this browser \u2014 tap the map to place the pin instead"));
+      reject(
+        new Error(
+          "Live location isn't available in this browser \u2014 tap the map to place the pin instead"
+        )
+      );
       return;
     }
-    navigator.geolocation.getCurrentPosition(
-      (position) =>
-        resolve({ latitude: position.coords.latitude, longitude: position.coords.longitude }),
-      (error) => {
-        // Numeric codes, not error.PERMISSION_DENIED: the constants are
-        // instance properties on a real GeolocationPositionError, but
-        // mocks and some browsers don't carry them. 1 = denied,
-        // 2 = position unavailable, 3 = timeout.
-        if (error.code === 1) {
-          reject(new Error(LIVE_LOCATION_DENIED_MESSAGE));
-        } else if (error.code === 2) {
-          reject(new Error(LIVE_LOCATION_UNAVAILABLE_MESSAGE));
-        } else if (error.code === 3) {
-          reject(new Error(LIVE_LOCATION_TIMEOUT_MESSAGE));
-        } else {
-          reject(new Error(LIVE_LOCATION_ERROR_MESSAGE));
+    requestPosition({ enableHighAccuracy: true, timeout: timeoutMs, maximumAge: 0 })
+      .then((position) =>
+        resolve({
+          latitude: position.coords.latitude,
+          longitude: position.coords.longitude,
+          approximate: false,
+        })
+      )
+      .catch((error: GeolocationPositionError) => {
+        // Only a timeout is worth retrying: the GPS receiver just needs
+        // more time, or a coarser fix. A denied permission or a missing
+        // fix will fail the same way again.
+        if (error.code !== 3) {
+          reject(new Error(geolocationErrorMessage(error)));
+          return;
         }
-      },
-      { enableHighAccuracy: true, timeout: timeoutMs, maximumAge: 0 }
-    );
+        requestPosition({
+          enableHighAccuracy: false,
+          timeout: LIVE_LOCATION_LOW_ACCURACY_TIMEOUT_MS,
+          maximumAge: 0,
+        })
+          .then((position) =>
+            resolve({
+              latitude: position.coords.latitude,
+              longitude: position.coords.longitude,
+              approximate: true,
+            })
+          )
+          .catch((retryError: GeolocationPositionError) => {
+            reject(new Error(geolocationErrorMessage(retryError)));
+          });
+      });
   });
 }
 

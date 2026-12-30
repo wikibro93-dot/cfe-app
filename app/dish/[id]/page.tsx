@@ -10,6 +10,7 @@ import { ShareWhatsAppLocation } from "@/components/ShareWhatsAppLocation";
 import { Input } from "@/components/ui/Input";
 import { formatPickupDayLabel, formatPickupRange } from "@/lib/pickup-time";
 import { distanceFromViewer, formatDistance, describeViewerLocationSource, resolveViewerLocation } from "@/lib/geo";
+import { MAX_SWAP_DISTANCE_KM } from "@/lib/swap-distance";
 import toast from "react-hot-toast";
 import Link from "next/link";
 import dynamic from "next/dynamic";
@@ -88,13 +89,21 @@ export default function DishDetailPage() {
   const handleRequestSwap = async () => {
     if (!user) { router.push("/login"); return; }
     if (swapType === "DIRECT" && !offeredDishId) { toast.error("Choose one of your dishes to offer in return"); return; }
+    // Swap distance gate (screenshot audit, 30 Dec 2026): refuse up front
+    // when the dish is more than 25 km from the viewer — the server
+    // enforces the same gate, this is the immediate feedback. With no
+    // viewer point the distance is unknown and the request goes through.
+    if (distance !== null && distance > MAX_SWAP_DISTANCE_KM) {
+      toast.error(`This dish is ${distance.toFixed(1)} km away — swaps are for nearby pickup (within ${MAX_SWAP_DISTANCE_KM} km)`);
+      return;
+    }
   setRequesting(true);
     try {
       const res = await fetch("/api/swaps", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "same-origin",
-        body: JSON.stringify({ dishId: id, type: swapType, message, ...(swapType === "DIRECT" ? { offeredDishId } : {}) }),
+        body: JSON.stringify({ dishId: id, type: swapType, message, ...(swapType === "DIRECT" ? { offeredDishId } : {}), ...(viewerLocation ? { requesterLat: viewerLocation.point.lat, requesterLng: viewerLocation.point.lng } : {}) }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message);
@@ -356,6 +365,11 @@ export default function DishDetailPage() {
         {swapType === "CREDITS" && (
                   <p className="text-xs text-stone-400">
                     Your balance: <strong>{user?.credits || 0} credits</strong> → will deduct {dish.priceCredits} credits
+                  </p>
+                )}
+                {distance !== null && distance > MAX_SWAP_DISTANCE_KM && (
+                  <p className="text-xs font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+                    This dish is {distance.toFixed(1)} km away — swaps are for nearby pickup (within {MAX_SWAP_DISTANCE_KM} km).
                   </p>
                 )}
 

@@ -20,8 +20,14 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       include: {
         dish: true,
         offeredDish: true,
-        buyer: { select: { id: true, name: true, avatar: true, phone: true } },
-        cook: { select: { id: true, name: true, avatar: true, phone: true } },
+        // Phone numbers are never served on swap payloads: the app promises
+        // "The app shares no phone numbers", so no participant — at any
+        // status — gets the other party's number from this API. Contact
+        // routes are in-app chat and the user-chosen WhatsApp share. (The
+        // direct wa.me chat button on the swap details page degrades to
+        // hidden without a number; in-app chat stays.)
+        buyer: { select: { id: true, name: true, avatar: true } },
+        cook: { select: { id: true, name: true, avatar: true } },
         rating: true,
       },
     });

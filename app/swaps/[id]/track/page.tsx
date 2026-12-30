@@ -1,12 +1,14 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAppStore } from "@/store/appStore";
 import { useTheme } from "next-themes";
 import dynamic from "next/dynamic";
 import { useRouter, useParams } from "next/navigation";
 import toast from "react-hot-toast";
+import { estimateDrivingEtaMinutes, fetchDrivingRoute, type DrivingRoute } from "@/lib/route";
+import { haversineDistance } from "@/lib/geo";
 
 // Dynamically import Leaflet map to avoid SSR issues
 const TrackMap = dynamic(() => import("@/app/swaps/[id]/track/TrackMap"), {
@@ -30,9 +32,20 @@ export default function TrackBuyerPage() {
 
   const [buyerLocation, setBuyerLocation] = useState<[number, number] | null>(null);
   const [lastUpdate, setLastUpdate] = useState<string>("");
-  const [distance, setDistance] = useState<number>(0);
-  const [eta, setEta] = useState<number>(0);
+  const [haversineDist, setHaversineDist] = useState<number>(0);
+  const [route, setRoute] = useState<DrivingRoute | null>(null);
   const [cookLocation, setCookLocation] = useState<[number, number] | null>(null);
+  const routeEndpointsRef = useRef<string | null>(null);
+  const routeFetchingRef = useRef(false);
+
+  // Displayed distance/ETA: the OSRM road route when one has loaded, else
+  // the straight-line distance with a 50 km/h driving estimate. The ETA
+  // never falls back to a walking speed — the old 15 km/h fallback turned
+  // a 521 km trip into a 2087-minute ETA.
+  const displayDistance = route?.distanceMeters ?? haversineDist;
+  const displayEta = route
+    ? route.durationSeconds / 60
+    : estimateDrivingEtaMinutes(haversineDist, 0);
 
   // Fetch swap details
   const { data: swapData, isLoading } = useQuery({
@@ -76,11 +89,11 @@ export default function TrackBuyerPage() {
         setCookLocation(newLocation);
 
         // If we have buyer location, calculate distance from cook to buyer
+        // (straight-line; the OSRM road route overrides the display when
+        // it loads — see the route effect).
         if (buyerLocation) {
           const dist = calculateDistance(latitude, longitude, buyerLocation[0], buyerLocation[1]);
-          setDistance(dist);
-          const estimatedMinutes = (dist / 1000) / 15 * 60;
-          setEta(estimatedMinutes);
+          setHaversineDist(dist);
         }
       },
       (error) => {
@@ -118,12 +131,10 @@ export default function TrackBuyerPage() {
         setBuyerLocation(newLocation);
         setLastUpdate(data.timestamp || new Date().toISOString());
 
-        // Calculate distance from cook to buyer
+        // Calculate distance from cook to buyer (straight-line fallback).
         if (cookLocation) {
           const dist = calculateDistance(cookLocation[0], cookLocation[1], newLocation[0], newLocation[1]);
-          setDistance(dist);
-          const estimatedMinutes = (dist / 1000) / 15 * 60;
-          setEta(estimatedMinutes);
+          setHaversineDist(dist);
         }
       } catch {
         // Polling failure is non-fatal; the next tick retries.
@@ -139,17 +150,44 @@ export default function TrackBuyerPage() {
     };
   }, [swap, swapId, user?.id, cookLocation]);
 
-  // Handle call buyer
-  const handleCall = () => {
-    if (!swap?.buyer?.phone) return;
-    window.location.href = `tel:${swap.buyer.phone}`;
-  };
+  // Fetch the real driving route from OSRM (road geometry + duration) for
+  // the map and the ETA. Refetched only when either endpoint has moved
+  // 200 m since the last fetch — not on every 4 s poll. Any failure
+  // leaves route null and the display falls back to the straight-line
+  // distance with a driving estimate.
+  useEffect(() => {
+    if (!cookLocation || !buyerLocation) return;
+    const key = `${cookLocation[0]},${cookLocation[1]}|${buyerLocation[0]},${buyerLocation[1]}`;
+    if (routeEndpointsRef.current) {
+      const [prevCook, prevBuyer] = routeEndpointsRef.current.split("|");
+      const [pcLat, pcLng] = prevCook.split(",").map(Number);
+      const [pbLat, pbLng] = prevBuyer.split(",").map(Number);
+      const cookMovedM = haversineDistance(pcLat, pcLng, cookLocation[0], cookLocation[1]) * 1000;
+      const buyerMovedM = haversineDistance(pbLat, pbLng, buyerLocation[0], buyerLocation[1]) * 1000;
+      if (route && cookMovedM < 200 && buyerMovedM < 200) return;
+    }
+    if (routeFetchingRef.current) return;
+    routeFetchingRef.current = true;
+    fetchDrivingRoute(
+      { lat: cookLocation[0], lng: cookLocation[1] },
+      { lat: buyerLocation[0], lng: buyerLocation[1] }
+    )
+      .then((r) => {
+        if (r) {
+          setRoute(r);
+          routeEndpointsRef.current = key;
+        }
+      })
+      .finally(() => {
+        routeFetchingRef.current = false;
+      });
+  }, [cookLocation, buyerLocation, route]);
 
   // Handle navigate to buyer
   const handleNavigate = () => {
     if (!cookLocation || !buyerLocation) return;
 
-    const url = `https://www.google.com/maps/dir/?api=1&origin=${cookLocation[0]},${cookLocation[1]}&destination=${buyerLocation[0]},${buyerLocation[1]}&travelmode=walking`;
+    const url = `https://www.google.com/maps/dir/?api=1&origin=${cookLocation[0]},${cookLocation[1]}&destination=${buyerLocation[0]},${buyerLocation[1]}&travelmode=driving`;
     window.open(url, "_blank");
   };
 
@@ -233,13 +271,14 @@ export default function TrackBuyerPage() {
             dishLocation={dishLocation}
             cookLocation={cookLocation}
             theme={theme}
+            routeGeometry={route?.geometry ?? null}
           />
         ) : (
           <div className="flex items-center justify-center h-full bg-stone-200 dark:bg-stone-800">
             <div className="text-center">
               <div className="animate-pulse text-5xl mb-4">📍</div>
               <p className="text-stone-600 dark:text-stone-400">
-                {!cookLocation ? "Getting your location..." : "Waiting for buyer&apos;s location..."}
+                {!cookLocation ? "Getting your location..." : "Waiting for buyer's location..."}
               </p>
             </div>
           </div>
@@ -296,13 +335,13 @@ export default function TrackBuyerPage() {
           <div className="grid grid-cols-2 gap-3">
             <div className="bg-stone-50 dark:bg-stone-700/50 rounded-xl p-3 text-center">
               <div className="text-2xl font-bold text-stone-900 dark:text-stone-100">
-                {distance < 1000 ? `${Math.round(distance)}m` : `${(distance / 1000).toFixed(1)}km`}
+                {displayDistance < 1000 ? `${Math.round(displayDistance)}m` : `${(displayDistance / 1000).toFixed(1)}km`}
               </div>
               <div className="text-xs text-stone-500 dark:text-stone-400 mt-1">Distance to Buyer</div>
             </div>
             <div className="bg-stone-50 dark:bg-stone-700/50 rounded-xl p-3 text-center">
               <div className="text-2xl font-bold text-stone-900 dark:text-stone-100">
-                {eta < 1 ? "< 1 min" : `${Math.round(eta)} min`}
+                {displayEta < 1 ? "< 1 min" : `${Math.round(displayEta)} min`}
               </div>
               <div className="text-xs text-stone-500 dark:text-stone-400 mt-1">ETA</div>
             </div>
@@ -321,17 +360,11 @@ export default function TrackBuyerPage() {
           </div>
         )}
 
-        {/* Action buttons */}
+        {/* Action buttons — no Call button: the app promises "The app
+            shares no phone numbers", so no tel: link to the other party's
+            number. Contact routes are in-app chat and the user-chosen
+            WhatsApp share. */}
         <div className="flex gap-3">
-          <button
-            onClick={handleCall}
-            className="flex-1 bg-stone-100 dark:bg-stone-700 text-stone-700 dark:text-stone-300 py-3 rounded-xl font-semibold hover:bg-stone-200 dark:hover:bg-stone-600 transition-colors flex items-center justify-center gap-2"
-          >
-            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z" />
-            </svg>
-            Call Buyer
-          </button>
           <button
             onClick={handleNavigate}
             disabled={!cookLocation || !buyerLocation}
@@ -346,7 +379,7 @@ export default function TrackBuyerPage() {
             </svg>
             Navigate
           </button>
-          {buyerLocation && distance < 50 && (
+          {buyerLocation && displayDistance < 50 && (
             <button
               onClick={handleConfirmPickup}
               className="flex-1 bg-green-600 text-white py-3 rounded-xl font-semibold hover:bg-green-700 transition-colors flex items-center justify-center gap-2 animate-pulse"

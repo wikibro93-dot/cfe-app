@@ -85,9 +85,26 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    // Geo filter
-    if (lat && lng) {
-      const box = getBoundingBox(lat, lng, radius);
+    // Geo filter: the radius slider must work even without device
+    // location. Previously the bounding box was only applied when lat+lng
+    // were sent, so a viewer without a granted location (the normal case:
+    // guests, and signed-in users who never tapped "Enable location")
+    // never got radius filtering at all — the slider did nothing — even
+    // though distances were displayed from the fallback point. Resolve
+    // the viewer point first (device -> profile -> city -> Lahore centre,
+    // the same chain the distance display uses) and apply the box around
+    // it whenever the request asks for radius filtering: lat+lng sent (as
+    // before) or a radius explicitly requested. Cook-scoped lists
+    // (?cookId=...) never request a radius, so a cook's own dishes and
+    // cook pages are unaffected.
+    const authViewer = requester ?? (await getAuthUser(req));
+    const viewerPoint = resolveServerViewerPoint(
+      searchParams.has("lat") ? lat : null,
+      searchParams.has("lng") ? lng : null,
+      authViewer,
+    );
+    if ((lat && lng) || searchParams.has("radius")) {
+      const box = getBoundingBox(viewerPoint.lat, viewerPoint.lng, radius);
       whereClause = {
         ...whereClause,
         latitude: { gte: box.minLat, lte: box.maxLat },
@@ -138,21 +155,15 @@ export async function GET(req: NextRequest) {
     // Public feed preview (B3): the feed is public, so never serve precise
     // coordinates or the exact pickup address for someone else's dish.
     // The cook still sees the exact address of their own dish.
-    const authViewer = requester ?? (await getAuthUser(req));
     // The displayed distance is the REAL one: it is computed here, on the
-    // server, from the dish's exact pin and the viewer's point (the device
-    // location when the client sent lat/lng, otherwise the same
-    // profile/city/Lahore fallback the client uses). The coordinates
-    // served to the client stay approximate — the distance never leaks
-    // the exact pin, it only says how far away the dish is. (The client
-    // used to compute the distance from the rounded coordinates, so a
-    // dish 1 km away showed as 2.1 km and a dish on the fallback point
-    // showed as 131 m away.)
-    const viewerPoint = resolveServerViewerPoint(
-      searchParams.has("lat") ? lat : null,
-      searchParams.has("lng") ? lng : null,
-      authViewer,
-    );
+    // server, from the dish's exact pin and the viewer's point (resolved
+    // above for the geo filter: the device location when the client sent
+    // lat/lng, otherwise the same profile/city/Lahore fallback the client
+    // uses). The coordinates served to the client stay approximate — the
+    // distance never leaks the exact pin, it only says how far away the
+    // dish is. (The client used to compute the distance from the rounded
+    // coordinates, so a dish 1 km away showed as 2.1 km and a dish on the
+    // fallback point showed as 131 m away.)
     const publicDishes = dishes.map((dish: DishWithCook) =>
       toPublicDish(dish, {
         revealExactAddress: authViewer?.id === dish.cookId,

@@ -61,10 +61,15 @@ export default function FeedPage() {
 
   // Grid view: use radius-based API
   const queryParams = new URLSearchParams({
+    // The radius is always sent: without a device location the server
+    // filters around the fallback viewer point (profile/city/Lahore
+    // centre — the same point distances are shown from), so the slider
+    // works even when no location is granted. lat/lng are only sent
+    // with a granted device location.
+    radius: filters.radius.toString(),
     ...(userLocation ? {
       lat: userLocation.lat.toString(),
       lng: userLocation.lng.toString(),
-      radius: filters.radius.toString(),
     } : {}),
     ...(filters.category !== "ALL" ? { category: filters.category } : {}),
     ...(filters.search ? { search: filters.search } : {}),

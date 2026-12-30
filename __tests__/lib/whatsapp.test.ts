@@ -3,6 +3,7 @@ import {
   isValidWhatsAppNumber,
   buildWhatsAppUrl,
   shouldShowWhatsAppButton,
+  shouldShowLocationShare,
   getWhatsAppCountryCode,
   splitWhatsAppNumber,
   combineWhatsAppNumber,
@@ -95,6 +96,19 @@ describe("shouldShowWhatsAppButton", () => {
     expect(
       shouldShowWhatsAppButton({ status: "CANCELLED", isParticipant: true })
     ).toBe(false);
+  });
+});
+
+describe("shouldShowLocationShare", () => {
+  it("is hidden while the swap is merely PENDING or CANCELLED", () => {
+    expect(shouldShowLocationShare("PENDING")).toBe(false);
+    expect(shouldShowLocationShare("CANCELLED")).toBe(false);
+  });
+
+  it("is shown once the swap is CONFIRMED, PICKED_UP or COMPLETED", () => {
+    expect(shouldShowLocationShare("CONFIRMED")).toBe(true);
+    expect(shouldShowLocationShare("PICKED_UP")).toBe(true);
+    expect(shouldShowLocationShare("COMPLETED")).toBe(true);
   });
 });
 

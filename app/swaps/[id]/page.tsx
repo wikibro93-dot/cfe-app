@@ -9,7 +9,7 @@ import { Header } from "@/components/layout/Header";
 import { Button } from "@/components/ui/Button";
 import { ShareWhatsAppLocation } from "@/components/ShareWhatsAppLocation";
 import { ChatBubble } from "@/components/chat/ChatPanel";
-import { buildWhatsAppUrl, shouldShowWhatsAppButton } from "@/lib/whatsapp";
+import { buildWhatsAppUrl, shouldShowWhatsAppButton, shouldShowLocationShare } from "@/lib/whatsapp";
 import {
   MapPin,
   Calendar,
@@ -179,7 +179,11 @@ export default function SwapDetailsPage() {
               </div>
             </div>
           </div>
-          {swap.dish.latitude && swap.dish.longitude && (
+          {/* The exact pickup pin + address are private until the swap is
+              confirmed: the share button must not render while the swap is
+              merely requested, or either party could forward the cook's
+              exact home pin to anyone on WhatsApp before confirmation. */}
+          {shouldShowLocationShare(swap.status) && swap.dish.latitude && swap.dish.longitude && (
             <div className="mt-3">
               <ShareWhatsAppLocation
                 latitude={swap.dish.latitude}

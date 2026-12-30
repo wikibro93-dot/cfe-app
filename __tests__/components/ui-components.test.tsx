@@ -267,10 +267,10 @@ describe("Header", () => {
     expect(screen.getByText("CFE")).toBeInTheDocument();
   });
 
-  it("renders a title and the user's city", () => {
+  it("renders a title and the user's saved area, labelled as such", () => {
     render(<Header title="Feed" showLocation />);
     expect(screen.getByText("Feed")).toBeInTheDocument();
-    expect(screen.getByText("New York, USA")).toBeInTheDocument();
+    expect(screen.getByText("Saved area: New York, USA")).toBeInTheDocument();
   });
 
   it("shows the notification badge and caps it at 9+", () => {

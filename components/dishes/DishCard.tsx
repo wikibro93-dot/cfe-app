@@ -5,7 +5,7 @@ import { MapPin, Clock, Star, Zap, Heart } from "lucide-react";
 import { formatPickupDayLabel, formatPickupRange } from "@/lib/pickup-time";
 import { useAppStore } from "@/store/appStore";
 import { t } from "@/lib/i18n";
-import { distanceFromViewer, formatDistance, resolveViewerLocationWithFallback } from "@/lib/geo";
+import { distanceFromViewer, formatDistance, describeViewerLocationSource, resolveViewerLocation } from "@/lib/geo";
 import Link from "next/link";
 import Image from "next/image"; import { firstDishImage } from "@/lib/dish-images";
 
@@ -77,12 +77,15 @@ export function DishCard({ dish }: DishCardProps) {
   const [imageError, setImageError] = useState(false);
 
   // P4: distance from the viewer — device location first, then the saved
-  // area, then the viewer's saved city centre (never an error). The API
-  // already computed the real distance from the dish's exact pin
-  // (distanceKm); the client-side computation from the served (rounded)
-  // coordinates is only the fallback for payloads without it.
-  const viewerLocation = resolveViewerLocationWithFallback(userLocation, user).point;
-  const distance = dish.distanceKm ?? distanceFromViewer(viewerLocation, dish.latitude, dish.longitude);
+  // profile area. The API already computed the real distance from the
+  // dish's exact pin (distanceKm); the client-side computation from the
+  // served (rounded) coordinates is only the fallback for payloads
+  // without it. With no viewer point at all the distance is null and the
+  // card says so — it is never measured from a guessed place. The source
+  // is shown in the title so a saved-area distance is never mistaken
+  // for the device position.
+  const viewerLocation = resolveViewerLocation(userLocation, user);
+  const distance = dish.distanceKm ?? distanceFromViewer(viewerLocation?.point ?? null, dish.latitude, dish.longitude);
 
   const firstImage = firstDishImage(dish); const isHot = dish._count && dish._count.swaps >= 2;
 
@@ -159,10 +162,15 @@ export function DishCard({ dish }: DishCardProps) {
               <Clock size={11} />
               <span className="truncate">{formatPickupTime(dish.pickupFrom, dish.pickupTo)}</span>
             </div>
-            {distance !== null && (
-              <div className="flex items-center gap-1 shrink-0">
+            {distance !== null ? (
+              <div className="flex items-center gap-1 shrink-0" title={`Distance ${viewerLocation ? describeViewerLocationSource(viewerLocation.source) : ""}`}>
                 <MapPin size={11} />
                 <span>{formatDistance(distance)}</span>
+              </div>
+            ) : (
+              <div className="flex items-center gap-1 shrink-0 text-stone-300">
+                <MapPin size={11} />
+                <span>Distance unavailable</span>
               </div>
             )}
           </div>

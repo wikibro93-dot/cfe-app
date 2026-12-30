@@ -115,16 +115,17 @@ describe("GET /api/dishes", () => {
     expect(call.where.longitude).toBeDefined();
   });
 
-  it("applies the radius filter around the Lahore fallback without device location", async () => {
-    // Guest with no location: the box is centred on Lahore city centre
-    // (31.5204, 74.3587) — the same fallback the distance display uses —
-    // so a 1 km radius excludes a dish 269 km away.
-    await listGet(makeReq("/api/dishes?radius=1"));
+  it("does NOT radius-filter without any viewer location, and returns no distance", async () => {
+    // Guest with no location: there is no city fallback any more, so a
+    // radius request cannot be centred anywhere — the list is unfiltered
+    // and distanceKm is null (the client shows "Distance unavailable").
+    const res = await listGet(makeReq("/api/dishes?radius=1"));
+    expect(res.status).toBe(200);
     const where = mockPrisma.dish.findMany.mock.calls[0][0].where;
-    expect(where.latitude.gte).toBeCloseTo(31.5114, 3);
-    expect(where.latitude.lte).toBeCloseTo(31.5294, 3);
-    expect(where.longitude.gte).toBeCloseTo(74.3481, 3);
-    expect(where.longitude.lte).toBeCloseTo(74.3693, 3);
+    expect(where.latitude).toBeUndefined();
+    expect(where.longitude).toBeUndefined();
+    const body = await readBody(res);
+    expect(body.dishes[0].distanceKm).toBeNull();
   });
 
   it("applies the radius around the sent coordinates when lat/lng are present", async () => {

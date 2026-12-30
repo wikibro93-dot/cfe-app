@@ -72,23 +72,32 @@ describe("formatDistance", () => {
 });
 
 describe("resolveViewerLocation", () => {
-  it("prefers the granted geolocation over the saved area", () => {
+  it("prefers the granted geolocation over the saved area, labelled device", () => {
     expect(
       resolveViewerLocation({ lat: 31.5, lng: 74.3 }, { latitude: 33.7, longitude: 73.1 })
-    ).toEqual({ lat: 31.5, lng: 74.3 });
+    ).toEqual({ point: { lat: 31.5, lng: 74.3 }, source: "device" });
   });
 
-  it("falls back to the saved area when geolocation is unavailable", () => {
+  it("falls back to the saved area when geolocation is unavailable, labelled profile", () => {
     expect(resolveViewerLocation(null, { latitude: 33.7, longitude: 73.1 })).toEqual({
-      lat: 33.7,
-      lng: 73.1,
+      point: { lat: 33.7, lng: 73.1 },
+      source: "profile",
     });
   });
 
-  it("returns null when neither location is available", () => {
+  it("returns null when neither location is available — no city fallback", () => {
     expect(resolveViewerLocation(null, null)).toBeNull();
     expect(resolveViewerLocation(null, {})).toBeNull();
     expect(resolveViewerLocation(undefined, undefined)).toBeNull();
+  });
+
+  it("returns null for a saved city name alone — a city is not a point", () => {
+    expect(
+      resolveViewerLocation(null, { city: "Lahore" } as never)
+    ).toBeNull();
+    expect(
+      resolveViewerLocation(null, { city: "Unknown City" } as never)
+    ).toBeNull();
   });
 
   it("returns null when the saved area is incomplete", () => {

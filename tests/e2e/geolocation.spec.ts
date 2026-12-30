@@ -98,8 +98,10 @@ test("DENIED: live location shows the exact error and the form stays intact", as
   // role="alert" too — so a bare getByRole("alert") matches two elements
   // and fails strict mode. Scope to the <p>: the announcer is a <div>.
   // This asserts the persistent inline error, not the transient toast.
+  // A denied permission gets its own message: how to re-enable location
+  // for this site in browser settings — not the generic "couldn't get it".
   await expect(page.locator('p[role="alert"]')).toHaveText(
-    "Couldn't get your live location — tap the map to place the pin instead",
+    "Location is blocked for this site — allow location in your browser's site settings, then try again",
     { timeout: 15_000 },
   );
 
@@ -126,9 +128,15 @@ test("map tap places the pin at the tapped point", async ({ browser }) => {
   const box = await map.boundingBox();
   if (!box) throw new Error("Post map has no bounding box");
   // Tap the centre of the map. With no value and no device location the
-  // map starts centred on Islamabad (33.6938, 73.0652).
+  // map starts on a world view centred on (20, 0) — no city default. The
+  // tap lands within a pixel of the centre, so assert nearness (±1°),
+  // not exact equality: at zoom 2 one pixel is ~0.7°.
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-  await expect(page.getByText(/^📍 \d/)).toHaveText(/📍 33\.693\d*, 73\.065\d*/);
+  const pinText = await page.getByText(/^📍 \d/).textContent();
+  const pinMatch = pinText?.match(/📍 (-?[\d.]+), (-?[\d.]+)/);
+  expect(pinMatch).not.toBeNull();
+  expect(Math.abs(parseFloat(pinMatch![1]) - 20)).toBeLessThan(1);
+  expect(Math.abs(parseFloat(pinMatch![2]) - 0)).toBeLessThan(1);
   await context.close();
 });
 

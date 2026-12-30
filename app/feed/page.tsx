@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { MapPin, Navigation, Map, Grid3X3 } from "lucide-react";
 import { useAppStore } from "@/store/appStore";
@@ -12,6 +12,11 @@ import dynamic from "next/dynamic";
 import toast from "react-hot-toast";
 import { useRouter } from "next/navigation";
 import { getFeedEmptyState } from "@/lib/public-feed";
+import {
+  isViewerLocationStale,
+  requestLiveLocation,
+  resolveViewerLocation,
+} from "@/lib/geo";
 
 // Lazy-load map to avoid SSR issues
 const DishMap = dynamic(
@@ -50,7 +55,7 @@ async function fetchDishesByBounds(bounds: { north: number; south: number; east:
 }
 
 export default function FeedPage() {
-  const { user, userLocation, setUserLocation, radius, setRadius } = useAppStore();
+  const { user, userLocation, userLocationAt, setUserLocation, radius, setRadius } = useAppStore();
   const [filters, setFilters] = useState<SearchFilters>(DEFAULT_FILTERS);
   const [viewMode, setViewMode] = useState<"grid" | "map">("grid");
   const [locating, setLocating] = useState(false);
@@ -59,14 +64,22 @@ export default function FeedPage() {
   const [isMapLoading, setIsMapLoading] = useState(false);
   const router = useRouter();
 
-  // Grid view: use radius-based API
+  // Where the distances on this feed come from: the granted device
+  // location, the signed-in user's saved profile coordinates, or nothing.
+  // There is no city fallback any more — with no viewer point, distances
+  // are unavailable and the radius filter does not run.
+  const viewerLocation = resolveViewerLocation(userLocation, user);
+
+  // Grid view: use radius-based API. The radius is sent ONLY when a real
+  // viewer point exists (device location, or the signed-in user's saved
+  // profile coordinates): with no viewer point the server must not
+  // radius-filter at all, or a viewer without a location sees an empty
+  // feed filtered around a point they never gave. lat/lng are only sent
+  // with a granted device location.
   const queryParams = new URLSearchParams({
-    // The radius is always sent: without a device location the server
-    // filters around the fallback viewer point (profile/city/Lahore
-    // centre — the same point distances are shown from), so the slider
-    // works even when no location is granted. lat/lng are only sent
-    // with a granted device location.
-    radius: filters.radius.toString(),
+    ...(viewerLocation
+      ? { radius: filters.radius.toString() }
+      : {}),
     ...(userLocation ? {
       lat: userLocation.lat.toString(),
       lng: userLocation.lng.toString(),
@@ -87,36 +100,50 @@ export default function FeedPage() {
     enabled: viewMode === "grid", // Only fetch grid data when in grid view
   });
 
-  // "Enable location" must always give visible feedback: the old error
-  // callback only stopped the spinner, so a denied or timed-out request
-  // silently did nothing. It also had no timeout, so it could hang forever.
-  const handleLocate = useCallback(() => {
+  // "Enable location" always gives visible feedback, with a distinct
+  // message per failure: a blocked permission tells the user how to
+  // re-enable it in browser settings (the browser will not re-prompt on
+  // its own), a missing GPS fix says to retry outdoors, a timeout says
+  // to try again. The request is high-accuracy and never served from
+  // cache, so the fix is the device's real, current position.
+  const handleLocate = useCallback(async () => {
     if (!navigator.geolocation) { toast.error("Geolocation not supported"); return; }
     setLocating(true);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setUserLocation({ lat: pos.coords.latitude, lng: pos.coords.longitude });
-        setLocating(false);
-        setLocationError(null);
-        toast.success("Location updated!");
-      },
-      (err) => {
-        setLocating(false);
-        const reason =
-          err.code === 1
-            ? "Location permission denied"
-            : err.code === 3
-              ? "Location request timed out"
-              : "Couldn't get your location";
-        const message = `${reason} — distances are shown from your saved area instead.`;
-        setLocationError(message);
-        toast.error(message);
-      },
-      { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 }
-    );
+    try {
+      const loc = await requestLiveLocation();
+      setUserLocation({ lat: loc.latitude, lng: loc.longitude });
+      setLocating(false);
+      setLocationError(null);
+      toast.success("Location updated!");
+    } catch (err) {
+      setLocating(false);
+      const message = err instanceof Error ? err.message : "Couldn't get your location";
+      setLocationError(message);
+      toast.error(message);
+    }
   }, [setUserLocation]);
 
-  // Location is requested only on demand ("Near me" / handleLocate), never on page load.
+  // A stored device fix goes stale after 5 minutes: re-fetch it once when
+  // the feed opens instead of reusing it forever. Silent: on failure the
+  // stale point is dropped (so nothing is measured from it) and the
+  // "Enable location" banner comes back — no error toast on a background
+  // refresh the user did not ask for. Location is otherwise requested
+  // only on demand ("Enable location" / handleLocate), never on page load.
+  const staleRefreshDone = useRef(false);
+  useEffect(() => {
+    if (staleRefreshDone.current) return;
+    if (!userLocation || !isViewerLocationStale(userLocationAt)) return;
+    staleRefreshDone.current = true;
+    let cancelled = false;
+    requestLiveLocation()
+      .then((loc) => {
+        if (!cancelled) setUserLocation({ lat: loc.latitude, lng: loc.longitude });
+      })
+      .catch(() => {
+        if (!cancelled) setUserLocation(null);
+      });
+    return () => { cancelled = true; };
+  }, [userLocation, userLocationAt, setUserLocation]);
 
   const handleFiltersChange = (f: SearchFilters) => {
     setFilters(f);
@@ -190,6 +217,7 @@ export default function FeedPage() {
           filters={filters}
           onChange={handleFiltersChange}
           resultCount={total}
+          radiusDisabled={!viewerLocation}
         />
       </div>
 
@@ -212,7 +240,11 @@ export default function FeedPage() {
             <MapPin className="text-amber-500 shrink-0" size={20} />
             <div className="flex-1">
               <p className="text-sm font-semibold text-amber-800 dark:text-amber-300">Enable location</p>
-              <p className="text-xs text-amber-600 dark:text-amber-400">See dishes near you</p>
+              <p className="text-xs text-amber-600 dark:text-amber-400">
+                {viewerLocation?.source === "profile"
+                  ? "Distances are currently from your saved profile area, not your exact location."
+                  : "See dishes near you — distances are unavailable until location is enabled."}
+              </p>
               {locationError && (
                 <p className="text-xs font-medium text-amber-700 dark:text-amber-300" role="alert">
                   {locationError}
@@ -221,6 +253,13 @@ export default function FeedPage() {
             </div>
             <Button size="sm" onClick={handleLocate} loading={locating}>Enable</Button>
           </div>
+        )}
+
+        {/* Which point the distances come from — visible, never silent. */}
+        {userLocation && (
+          <p className="text-xs text-stone-400 font-medium mb-4 flex items-center gap-1">
+            <MapPin size={11} /> Distances from your device location
+          </p>
         )}
 
         {/* Map view */}

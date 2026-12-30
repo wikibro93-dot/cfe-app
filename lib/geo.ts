@@ -70,22 +70,24 @@ const MAPBOX_GEOCODING_BASE =
 /**
  * Reverse-geocode a point to a human-readable address line, for filling the
  * address field after a live-location or map-tap pick. Uses the Mapbox
- * Geocoding API. Returns null when the Mapbox token is not set or the
- * lookup fails so the caller's typed address is never clobbered.
+ * Geocoding API, with no country restriction: this is a global app, so the
+ * lookup must work for an address anywhere in the world. Returns null when
+ * the Mapbox token is not set or the lookup fails so the caller's typed
+ * address is never clobbered.
  */
 export async function reverseGeocodeAddress(lat: number, lon: number): Promise<string | null> {
   const token = getMapboxToken();
   if (!token) return null;
   try {
     const res = await fetch(
-      `${MAPBOX_GEOCODING_BASE}/${lon},${lat}.json?access_token=${encodeURIComponent(token)}&country=pk&proximity=74.3587,31.5204&bbox=60.9,23.7,77.85,37.1&limit=5`,
+      `${MAPBOX_GEOCODING_BASE}/${lon},${lat}.json?access_token=${encodeURIComponent(token)}&limit=5`,
       // A hung lookup must never hang the caller: 8 s, then null.
       { signal: AbortSignal.timeout(8000) }
     );
     if (!res.ok) return null;
     const data = await res.json();
     const features = Array.isArray(data?.features) ? data.features : [];
-      const first = features.find((feature: { context?: Array<{ short_code?: string }>; place_name?: string; center?: number[] }) => isPakistanMapboxFeature(feature) && isInPakistan({ lat: Number(feature?.center?.[1]), lng: Number(feature?.center?.[0]) })) ?? features.find((feature: { context?: Array<{ short_code?: string }>; place_name?: string; center?: number[] }) => isInPakistan({ lat: Number(feature?.center?.[1]), lng: Number(feature?.center?.[0]) }));
+    const first = features[0];
     return typeof first?.place_name === "string" ? first.place_name : null;
   } catch {
     return null;
@@ -98,8 +100,16 @@ export async function reverseGeocodeAddress(lat: number, lon: number): Promise<s
  * Dish cards and the dish detail page show how far a dish is from the
  * viewer as "X km away". The distance is computed from the viewer's
  * location when granted (geolocation) and falls back to the viewer's saved
- * area; when neither is available the distance is hidden, never an error.
- * Only the distance is shown — never the exact address or exact pin.
+ * area; when neither is available the distance is shown as unavailable,
+ * never measured from a guessed place. Only the distance is shown — never
+ * the exact address or exact pin.
+ *
+ * Global rule: NO city is ever hard-coded as a default viewer point.
+ * There used to be a Lahore city-centre fallback here (device -> profile
+ * -> saved city centre -> Lahore); it made every viewer without a location
+ * look as if they were in Lahore, which is wrong for a global app. The
+ * chain now ends at the saved profile coordinates, and returns null after
+ * that. Callers must render the null case as "Distance unavailable".
  */
 
 /** A geographic point (latitude / longitude in decimal degrees). */
@@ -107,6 +117,30 @@ export type GeoPoint = { lat: number; lng: number };
 
 /** A viewer profile location, as stored on the user record. */
 export type SavedArea = { latitude?: number | null; longitude?: number | null };
+
+/** Where the viewer point came from — shown in the UI, never silent. */
+export type ViewerLocationSource = "device" | "profile";
+
+/** A resolved viewer point, with its source attached. */
+export type ViewerLocation = { point: GeoPoint; source: ViewerLocationSource };
+
+/** A stored device fix is stale after 5 minutes: re-fetch, don't reuse it. */
+export const VIEWER_LOCATION_STALE_MS = 5 * 60 * 1000;
+
+export function isViewerLocationStale(
+  updatedAt: number | null | undefined,
+  now: number = Date.now()
+): boolean {
+  if (updatedAt === null || updatedAt === undefined) return true;
+  return now - updatedAt > VIEWER_LOCATION_STALE_MS;
+}
+
+/** Human-readable source label for the distance display. */
+export function describeViewerLocationSource(source: ViewerLocationSource): string {
+  return source === "device"
+    ? "from your device location"
+    : "from your saved profile area";
+}
 
 /**
  * Format a distance in kilometres for display: whole metres under 1 km,
@@ -122,15 +156,18 @@ export function formatDistance(distanceKm: number): string {
 /**
  * Resolve the viewer's location: the granted geolocation first, then the
  * saved area on their profile. Returns null when neither is available, so
- * callers hide the distance instead of showing an error.
+ * callers show the distance as unavailable instead of measuring from a
+ * guessed place. The source is returned with the point so the UI can say
+ * which one the distance comes from — a saved-area distance is labelled
+ * as such, never presented as the device position.
  */
 export function resolveViewerLocation(
   userLocation: GeoPoint | null | undefined,
   user?: SavedArea | null
-): GeoPoint | null {
-  if (userLocation) return userLocation;
+): ViewerLocation | null {
+  if (userLocation) return { point: userLocation, source: "device" };
   if (typeof user?.latitude === "number" && typeof user?.longitude === "number") {
-    return { lat: user.latitude, lng: user.longitude };
+    return { point: { lat: user.latitude, lng: user.longitude }, source: "profile" };
   }
   return null;
 }
@@ -198,8 +235,11 @@ export async function geocodeAddress(
   const candidates = addressGeocodeCandidates(address);
   for (const query of candidates) {
     try {
+      // No country/bbox restriction: this is a global app, so an address
+      // anywhere in the world must resolve. The first (most relevant)
+      // feature is the match.
       const res = await fetch(
-        `${MAPBOX_GEOCODING_BASE}/${encodeURIComponent(query)}.json?access_token=${encodeURIComponent(token)}&country=pk&proximity=74.3587,31.5204&bbox=60.9,23.7,77.85,37.1&limit=5`,
+        `${MAPBOX_GEOCODING_BASE}/${encodeURIComponent(query)}.json?access_token=${encodeURIComponent(token)}&limit=5`,
         // A hung lookup must never hang the caller: 8 s, then the next
         // (shorter) candidate is tried.
         { signal: AbortSignal.timeout(8000) }
@@ -207,7 +247,7 @@ export async function geocodeAddress(
       if (!res.ok) continue;
       const data = await res.json();
       const features = Array.isArray(data?.features) ? data.features : [];
-      const first = features.find((feature: { context?: Array<{ short_code?: string }>; place_name?: string; center?: number[] }) => isPakistanMapboxFeature(feature) && isInPakistan({ lat: Number(feature?.center?.[1]), lng: Number(feature?.center?.[0]) })) ?? features.find((feature: { context?: Array<{ short_code?: string }>; place_name?: string; center?: number[] }) => isInPakistan({ lat: Number(feature?.center?.[1]), lng: Number(feature?.center?.[0]) }));
+      const first = features[0];
       if (!first) continue;
       const center = first.center;
       if (!Array.isArray(center) || center.length < 2) continue;
@@ -227,15 +267,29 @@ export async function geocodeAddress(
   return null;
 }
 
-/** Message shown when the device position cannot be obtained. */
+/** Message shown when the device position cannot be obtained at all. */
 export const LIVE_LOCATION_ERROR_MESSAGE =
   "Couldn't get your live location \u2014 tap the map to place the pin instead";
 
 /**
+ * Distinct messages per geolocation failure, so a blocked permission is
+ * never confused with a GPS that simply couldn't get a fix. The denial
+ * message tells the user how to re-enable location for this site: the
+ * browser will not re-prompt on its own once permission was denied.
+ */
+export const LIVE_LOCATION_DENIED_MESSAGE =
+  "Location is blocked for this site \u2014 allow location in your browser's site settings, then try again";
+export const LIVE_LOCATION_UNAVAILABLE_MESSAGE =
+  "Your device couldn't get a GPS fix \u2014 try again outdoors with a clear view of the sky";
+export const LIVE_LOCATION_TIMEOUT_MESSAGE =
+  "Getting your location timed out \u2014 try again";
+
+/**
  * Request the device's current position exactly once, at high accuracy.
  * Never called automatically on page load — only from the cook's explicit
- * "Use my live location" tap. Rejects with LIVE_LOCATION_ERROR_MESSAGE
- * when permission is denied, the position is unavailable, or it times out.
+ * "Use my live location" tap (or the feed's "Enable location" tap).
+ * Rejects with a distinct message per failure: denied, unavailable, or
+ * timed out — never one generic message for all three.
  */
 export function requestLiveLocation(timeoutMs = 10000): Promise<{ latitude: number; longitude: number }> {
   return new Promise((resolve, reject) => {
@@ -246,79 +300,44 @@ export function requestLiveLocation(timeoutMs = 10000): Promise<{ latitude: numb
     navigator.geolocation.getCurrentPosition(
       (position) =>
         resolve({ latitude: position.coords.latitude, longitude: position.coords.longitude }),
-      () => reject(new Error(LIVE_LOCATION_ERROR_MESSAGE)),
+      (error) => {
+        // Numeric codes, not error.PERMISSION_DENIED: the constants are
+        // instance properties on a real GeolocationPositionError, but
+        // mocks and some browsers don't carry them. 1 = denied,
+        // 2 = position unavailable, 3 = timeout.
+        if (error.code === 1) {
+          reject(new Error(LIVE_LOCATION_DENIED_MESSAGE));
+        } else if (error.code === 2) {
+          reject(new Error(LIVE_LOCATION_UNAVAILABLE_MESSAGE));
+        } else if (error.code === 3) {
+          reject(new Error(LIVE_LOCATION_TIMEOUT_MESSAGE));
+        } else {
+          reject(new Error(LIVE_LOCATION_ERROR_MESSAGE));
+        }
+      },
       { enableHighAccuracy: true, timeout: timeoutMs, maximumAge: 0 }
     );
   });
 }
 
 /**
- * Fallback viewer location (distance fix, issue C).
- *
- * Feed cards and the dish page show "X km away" from the viewer, but
- * resolveViewerLocation() returns null when the viewer has neither a
- * granted device location nor saved profile coordinates — which is the
- * normal case, so the distance almost never rendered (it appeared only on
- * the rare load where a device location was still stored). This resolver
- * always returns a point: the device location first, then the saved
- * profile coordinates, then the centre of the viewer's saved city, and
- * finally Lahore city centre. Distances from a city/fallback point are
- * approximate (from the viewer's area), never the viewer's exact position.
- */
-
-export const LAHORE_FALLBACK: GeoPoint = { lat: 31.5204, lng: 74.3587 };
-export const PAKISTAN_BOUNDS = { minLat: 23.7, maxLat: 37.1, minLng: 60.9, maxLng: 77.85 };
-
-// Pakistan-only geocoding (launch fix, 24 Dec 2026): Mapbox previously returned the first global match, so a Lahore address could resolve to Tebessa, Algeria or Girard, Ohio. Address geocoding is now biased to Pakistan and results outside Pakistan are rejected, never silently accepted.
-export function isInPakistan(point: GeoPoint): boolean { return point.lat >= PAKISTAN_BOUNDS.minLat && point.lat <= PAKISTAN_BOUNDS.maxLat && point.lng >= PAKISTAN_BOUNDS.minLng && point.lng <= PAKISTAN_BOUNDS.maxLng; }
-export function isPakistanMapboxFeature(feature: { context?: Array<{ short_code?: string }>; place_name?: string }): boolean { const contexts = feature.context ?? []; if (contexts.some((c) => c.short_code === "pk")) return true; if (feature.place_name?.includes("Pakistan")) return true; return false; }
-
-export const CITY_CENTERS: Record<string, GeoPoint> = {
-  lahore: { lat: 31.5204, lng: 74.3587 },
-  islamabad: { lat: 33.6938, lng: 73.0652 },
-  karachi: { lat: 24.8607, lng: 67.0011 },
-  rawalpindi: { lat: 33.5651, lng: 73.0169 },
-  faisalabad: { lat: 31.4504, lng: 73.135 },
-  multan: { lat: 30.1575, lng: 71.5249 },
-};
-
-export type ViewerLocationResult = {
-  point: GeoPoint;
-  source: "device" | "profile" | "city" | "fallback";
-};
-
-export function resolveViewerLocationWithFallback(
-  userLocation: GeoPoint | null | undefined,
-  user?: (SavedArea & { city?: string | null }) | null
-): ViewerLocationResult {
-  if (userLocation) return { point: userLocation, source: "device" };
-  const resolved = resolveViewerLocation(userLocation, user);
-  if (resolved) return { point: resolved, source: "profile" };
-  const cityKey = user?.city?.trim().toLowerCase();
-  if (cityKey && CITY_CENTERS[cityKey]) {
-    return { point: CITY_CENTERS[cityKey], source: "city" };
-  }
-return { point: LAHORE_FALLBACK, source: "fallback" };
-}
-
-/**
- * Server-side mirror of resolveViewerLocationWithFallback, for API routes
- * that need the viewer's point to compute the exact distance to a dish.
+ * Server-side viewer point, for API routes that need the viewer's point
+ * to compute the exact distance to a dish.
  *
  * The client sends its device point as lat/lng query params when it has
  * one (the feed does after "Enable location", the detail page does when
- * the store holds one); otherwise the server reproduces the same fallback
- * chain from the signed-in user's profile — saved coordinates, then the
- * saved city centre, then Lahore city centre. Anonymous viewers have no
- * profile, so they land on the Lahore fallback, exactly as the client
- * does. The point is used ONLY to compute distanceKm; it is never sent
- * back to the client.
+ * the store holds one); otherwise the server uses the signed-in user's
+ * saved profile coordinates. When neither exists the result is null —
+ * there is no city fallback any more: the route must not radius-filter
+ * and must return distanceKm null, so the client shows the distance as
+ * unavailable. The point is used ONLY to compute distanceKm; it is never
+ * sent back to the client.
  */
 export function resolveServerViewerPoint(
   queryLat: number | null | undefined,
   queryLng: number | null | undefined,
   user?: (SavedArea & { city?: string | null }) | null
-): GeoPoint {
+): GeoPoint | null {
   if (
     typeof queryLat === "number" &&
     typeof queryLng === "number" &&
@@ -328,12 +347,7 @@ export function resolveServerViewerPoint(
     return { lat: queryLat, lng: queryLng };
   }
   const resolved = resolveViewerLocation(null, user);
-  if (resolved) return resolved;
-  const cityKey = user?.city?.trim().toLowerCase();
-  if (cityKey && CITY_CENTERS[cityKey]) {
-    return CITY_CENTERS[cityKey];
-  }
-  return LAHORE_FALLBACK;
+  return resolved ? resolved.point : null;
 }
 
   // Dish place from the pin (launch fix, 24 Dec 2026): the post/edit forms

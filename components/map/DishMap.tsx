@@ -468,6 +468,9 @@ export function LocationPicker({
   const [geoHint, setGeoHint] = useState<string | null>(null);
   const [liveLocating, setLiveLocating] = useState(false);
   const [liveLocationError, setLiveLocationError] = useState<string | null>(null);
+  // True when the live-location pin came from the low-accuracy retry:
+  // the pin is approximate, so the cook is told to drag it if it is off.
+  const [liveLocationApproximate, setLiveLocationApproximate] = useState(false);
   const geocodeRequestRef = useRef(0);
 
   // Centre the map on the typed address. A full house/street address rarely
@@ -529,8 +532,10 @@ export function LocationPicker({
   const handleUseLiveLocation = async () => {
     setLiveLocating(true);
     setLiveLocationError(null);
+    setLiveLocationApproximate(false);
     try {
       const loc = await requestLiveLocation();
+      setLiveLocationApproximate(loc.approximate);
       onChange({ lat: loc.latitude, lng: loc.longitude });
       mapInstanceRef.current?.setView([loc.latitude, loc.longitude], 15);
       const label = await reverseGeocodeAddress(loc.latitude, loc.longitude);
@@ -703,6 +708,11 @@ export function LocationPicker({
         {liveLocationError && (
           <p className="text-xs font-medium text-amber-700" role="alert">
             {liveLocationError}
+          </p>
+        )}
+        {liveLocationApproximate && !liveLocationError && (
+          <p className="text-xs font-medium text-amber-700">
+            Approximate location (network fix, not exact GPS) — drag the pin if it isn’t exact.
           </p>
         )}
       </div>

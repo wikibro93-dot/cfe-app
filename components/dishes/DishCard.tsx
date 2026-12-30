@@ -73,7 +73,7 @@ function formatPickupTime(from: string, to: string): string {
 }
 
 export function DishCard({ dish }: DishCardProps) {
-  const { language, user, userLocation } = useAppStore();
+  const { language, user, userLocation, userLocationApproximate } = useAppStore();
   const [imageError, setImageError] = useState(false);
 
   // P4: distance from the viewer — device location first, then the saved
@@ -84,7 +84,7 @@ export function DishCard({ dish }: DishCardProps) {
   // card says so — it is never measured from a guessed place. The source
   // is shown in the title so a saved-area distance is never mistaken
   // for the device position.
-  const viewerLocation = resolveViewerLocation(userLocation, user);
+  const viewerLocation = resolveViewerLocation(userLocation, user, userLocationApproximate);
   const distance = dish.distanceKm ?? distanceFromViewer(viewerLocation?.point ?? null, dish.latitude, dish.longitude);
 
   const firstImage = firstDishImage(dish); const isHot = dish._count && dish._count.swaps >= 2;

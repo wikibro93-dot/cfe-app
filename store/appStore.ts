@@ -36,6 +36,10 @@ interface AppState {
   language: Language;
   currency: CurrencyCode;
   userLocation: { lat: number; lng: number } | null;
+  /** True when userLocation came from the low-accuracy retry (a
+      network/cell fix, not GPS): distances from it are labelled
+      approximate, never presented as exact. */
+  userLocationApproximate: boolean;
   /** Epoch ms when userLocation was obtained — a fix older than
       VIEWER_LOCATION_STALE_MS (5 min) must be re-fetched, never reused. */
   userLocationAt: number | null;
@@ -45,7 +49,7 @@ interface AppState {
   setUser: (user: User | null) => void;
   setLanguage: (lang: Language) => void;
   setCurrency: (currency: CurrencyCode) => void;
-  setUserLocation: (loc: { lat: number; lng: number } | null) => void;
+  setUserLocation: (loc: { lat: number; lng: number } | null, approximate?: boolean) => void;
   setRadius: (radius: number) => void;
   setNotificationCount: (count: number) => void;
   updateCredits: (credits: number) => void;
@@ -59,6 +63,7 @@ export const useAppStore = create<AppState>()(
       language: "en",
       currency: "USD",
       userLocation: null,
+      userLocationApproximate: false,
       userLocationAt: null,
       radius: 5,
       notificationCount: 0,
@@ -66,8 +71,12 @@ export const useAppStore = create<AppState>()(
       setUser: (user) => set({ user }),
       setLanguage: (language) => set({ language }),
       setCurrency: (currency) => set({ currency }),
-      setUserLocation: (userLocation) =>
-        set({ userLocation, userLocationAt: userLocation ? Date.now() : null }),
+      setUserLocation: (userLocation, approximate = false) =>
+        set({
+          userLocation,
+          userLocationApproximate: userLocation ? approximate : false,
+          userLocationAt: userLocation ? Date.now() : null,
+        }),
       setRadius: (radius) => set({ radius }),
       setNotificationCount: (notificationCount) => set({ notificationCount }),
       updateCredits: (credits) =>
@@ -95,6 +104,7 @@ export const useAppStore = create<AppState>()(
         currency: state.currency,
         radius: state.radius,
         userLocation: state.userLocation,
+        userLocationApproximate: state.userLocationApproximate,
         userLocationAt: state.userLocationAt,
       }),
     }

@@ -27,7 +27,7 @@ const CATEGORY_EMOJI: Record<string, string> = {
 export default function DishDetailPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
-  const { user, setUser, userLocation } = useAppStore();
+  const { user, setUser, userLocation, userLocationApproximate } = useAppStore();
 
   // B6: the dish route has no AuthGuard, so load the session user into the
   // store when it is empty — BottomNav only renders for a signed-in user.
@@ -137,7 +137,7 @@ export default function DishDetailPage() {
   // served (rounded) coordinates is only the fallback for payloads
   // without it. With no viewer point at all the distance is null and the
   // page says so — never a distance from a guessed place.
-  const viewerLocation = resolveViewerLocation(userLocation, user);
+  const viewerLocation = resolveViewerLocation(userLocation, user, userLocationApproximate);
   const distance = dish.distanceKm ?? distanceFromViewer(viewerLocation?.point ?? null, dish.latitude, dish.longitude);
 
   return (

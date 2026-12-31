@@ -369,6 +369,26 @@ describe("GET /api/swaps/[id]", () => {
     expect(res.status).toBe(200);
   });
 
+  it("serves the offered dish in its public shape — rounded coordinates, no exact address", async () => {
+    mockPrisma.swap.findUnique.mockResolvedValue({
+      ...mockSwap,
+      offeredDish: {
+        ...mockDish,
+        id: "dish-2",
+        latitude: 40.71456,
+        longitude: -74.00234,
+        address: "123 Main St",
+      },
+    });
+    const res = await oneGet(makeReq("/api/swaps/swap-1", { user: mockUser }), params);
+    expect(res.status).toBe(200);
+    const body = await readBody(res);
+    expect(body.offeredDish.title).toBe("Mum's Biryani");
+    expect(body.offeredDish.latitude).toBe(40.71);
+    expect(body.offeredDish.longitude).toBe(-74);
+    expect(body.offeredDish.address).toBeNull();
+  });
+
   it("returns 500 when the database fails", async () => {
     mockPrisma.swap.findUnique.mockRejectedValue(new Error("db down"));
     const res = await oneGet(makeReq("/api/swaps/swap-1", { user: mockUser }), params);
@@ -429,6 +449,72 @@ describe("PATCH /api/swaps/[id]", () => {
       expect(mockPrisma.notification.create).toHaveBeenCalledWith(
         expect.objectContaining({ data: expect.objectContaining({ type: "SWAP_CONFIRMED" }) })
       );
+    });
+
+    // Stale-offer round: the offered dish is re-validated at confirm, not
+    // just at request. Live case, 30 Dec 2026 — the Gallery direct swap
+    // confirmed against an already-EXPIRED "Pulao".
+    function directSwap(overrides: Record<string, unknown> = {}) {
+      return {
+        ...mockSwap,
+        type: "DIRECT",
+        creditAmount: 0,
+        offeredDishId: "dish-2",
+        offeredDish: {
+          ...mockDish,
+          id: "dish-2",
+          title: "Kabili Pulao",
+          cookId: "user-1", // the buyer / requester
+          status: "AVAILABLE",
+          isSwappable: true,
+        },
+        ...overrides,
+      };
+    }
+
+    it("confirms a direct swap when the offered dish is still available and owned by the requester", async () => {
+      mockPrisma.swap.findUnique.mockResolvedValue(directSwap());
+      const res = await patch({ action: "confirm" }, { ...mockUser, id: "cook-1" });
+      expect(res.status).toBe(200);
+      expect((await readBody(res)).message).toBe("Swap confirmed");
+    });
+
+    it("refuses to confirm a direct swap whose offered dish expired", async () => {
+      mockPrisma.swap.findUnique.mockResolvedValue(
+        directSwap({ offeredDish: { ...mockDish, id: "dish-2", cookId: "user-1", status: "EXPIRED", isSwappable: true } })
+      );
+      const res = await patch({ action: "confirm" }, { ...mockUser, id: "cook-1" });
+      expect(res.status).toBe(400);
+      expect((await readBody(res)).message).toMatch(/no longer available/i);
+      expect(mockPrisma.swap.update).not.toHaveBeenCalled();
+    });
+
+    it("refuses to confirm a direct swap whose offered dish belongs to someone else", async () => {
+      mockPrisma.swap.findUnique.mockResolvedValue(
+        directSwap({ offeredDish: { ...mockDish, id: "dish-2", cookId: "user-9", status: "AVAILABLE", isSwappable: true } })
+      );
+      const res = await patch({ action: "confirm" }, { ...mockUser, id: "cook-1" });
+      expect(res.status).toBe(400);
+      expect((await readBody(res)).message).toMatch(/only offer one of your own dishes/i);
+      expect(mockPrisma.swap.update).not.toHaveBeenCalled();
+    });
+
+    it("refuses to confirm a direct swap whose offered dish no longer exists", async () => {
+      mockPrisma.swap.findUnique.mockResolvedValue(directSwap({ offeredDish: null }));
+      const res = await patch({ action: "confirm" }, { ...mockUser, id: "cook-1" });
+      expect(res.status).toBe(400);
+      expect((await readBody(res)).message).toMatch(/could not be found/i);
+      expect(mockPrisma.swap.update).not.toHaveBeenCalled();
+    });
+
+    it("refuses to confirm a legacy direct swap with no dish offered (P2 regression)", async () => {
+      mockPrisma.swap.findUnique.mockResolvedValue(
+        directSwap({ offeredDishId: null, offeredDish: null })
+      );
+      const res = await patch({ action: "confirm" }, { ...mockUser, id: "cook-1" });
+      expect(res.status).toBe(400);
+      expect((await readBody(res)).message).toMatch(/cannot be confirmed/i);
+      expect(mockPrisma.swap.update).not.toHaveBeenCalled();
     });
   });
 

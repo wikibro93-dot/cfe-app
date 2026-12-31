@@ -84,4 +84,18 @@ test("direct swap with a dish to offer requests with the offered dish attached",
   expect(swaps[0].offeredDishId).toBe(offered.id);
   expect(swaps[0].creditAmount).toBe(0);
   await context.close();
+
+  // The cook opens the swap detail page before confirming: the offered
+  // dish must be visible (title, credits, servings, pickup window) so
+  // the cook can see what they receive. Until the stale-offer round the
+  // swap UI never showed the offer at all.
+  const cookContext = await authedContext(browser, "cook");
+  const cookPage = await cookContext.newPage();
+  await cookPage.goto(`/swaps/${swaps[0].id}`);
+  await expect(
+    cookPage.getByRole("heading", { name: "Offered in return" }),
+  ).toBeVisible();
+  await expect(cookPage.getByText(offered.title, { exact: true })).toBeVisible();
+  await expect(cookPage.getByText("You receive this dish in exchange.")).toBeVisible();
+  await cookContext.close();
 });

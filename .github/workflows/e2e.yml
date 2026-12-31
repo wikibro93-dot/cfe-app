@@ -11,6 +11,28 @@ name: E2E
 # No new dependencies are added to package.json: @playwright/test,
 # @prisma/adapter-pg and pg are installed --no-save in this job only, so
 # `npm ci` in the main CI job stays in sync with the lockfile.
+#
+# SPLIT INTO TWO JOBS — DO NOT MERGE BACK INTO ONE. The app's write rate
+# limiter allows 30 writes/minute per IP (lib/ratelimit.ts, "api-write").
+# The full 37-test suite run from one runner trips it: the multi-scenario
+# spec alone does ~40 writes, and the later swap-flow test's pickup PATCH
+# then gets HTTP 429, so "Pickup confirmed" never appears and the test
+# fails reproducibly (PR #50, runs 52890298923 and 52894884470). Each job
+# below runs on its OWN runner with its OWN Postgres service container,
+# its OWN `npm start` app server on its own localhost:3000, and — because
+# this workflow sets no UPSTASH_* variables — its OWN in-memory rate-limit
+# bucket (lib/ratelimit.ts falls back to per-process memory when Upstash
+# is not configured). The two jobs therefore have separate 30/min
+# budgets and separate databases, so they can safely run in PARALLEL
+# (no `needs:` dependency). Global setup wipes only its own job's
+# throwaway database. The only shared external services are read-only
+# (Nominatim, Mapbox, OSRM) or create new assets per upload (Cloudinary
+# assigns a fresh public_id when none is given), so nothing races.
+# Cost of the split: setup (npm ci, build) runs twice — about 2x runner
+# minutes for roughly the same wall time, since the jobs run concurrently.
+# Job `e2e` keeps its id (and therefore its check name, "E2E / e2e") so
+# any required-check setting on that name keeps working; the new job adds
+# the check "E2E / e2e-multi-scenario".
 
 on:
   pull_request:
@@ -64,12 +86,84 @@ jobs:
         run: npx prisma db push
       - name: Build the app
         run: npm run build
-      - name: Run Playwright tests
-        run: npx playwright test
+      - name: Run Playwright tests (core suite)
+        # The original 8 spec files (24 tests). multi-scenario.spec.ts runs
+        # in the e2e-multi-scenario job below, on its own runner and its
+        # own rate-limit budget — see the header comment.
+        run: |
+          npx playwright test \
+            tests/e2e/auth.spec.ts \
+            tests/e2e/direct-swap.spec.ts \
+            tests/e2e/distance.spec.ts \
+            tests/e2e/gallery.spec.ts \
+            tests/e2e/geolocation.spec.ts \
+            tests/e2e/post-dish.spec.ts \
+            tests/e2e/swap-flow.spec.ts \
+            tests/e2e/wrong-inputs.spec.ts
       - name: Upload Playwright report
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-report
+          name: playwright-report-e2e
+          path: playwright-report/
+          retention-days: 7
+
+  e2e-multi-scenario:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: cfe_e2e
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/cfe_e2e
+      DATABASE_ADAPTER: pg
+      # Test-only dummy secret (>= 32 chars, same rule as the app). It signs
+      # tokens for the throwaway test database only; it is not a real secret.
+      JWT_SECRET: ci-e2e-test-only-jwt-secret-0123456789abcdef
+      # Public Cloudinary cloud name (already in the production client
+      # bundle) so the real photo upload works in tests.
+      NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME: dudupfhia
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Install Playwright and the pg adapter (test-only, not saved)
+        run: |
+          npm install --no-save @playwright/test "@prisma/adapter-pg@^7" pg
+          npx playwright install chromium --with-deps
+      - name: Generate Prisma Client
+        run: npx prisma generate
+      - name: Type-check E2E tests
+        run: npx tsc --noEmit -p tsconfig.e2e.json
+      - name: Sync test schema
+        run: npx prisma db push
+      - name: Build the app
+        run: npm run build
+      - name: Run Playwright tests (multi-scenario suite)
+        # Only the write-heavy multi-scenario spec (13 tests, ~40 writes).
+        # It paces itself (4s sleep after each test + 429 retry honoring
+        # retryAfter — see the spec's header comment) and runs here against
+        # a fresh database and a fresh rate-limit budget, so it no longer
+        # starves the swap-flow test in the core suite.
+        run: npx playwright test tests/e2e/multi-scenario.spec.ts
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-e2e-multi-scenario
           path: playwright-report/
           retention-days: 7

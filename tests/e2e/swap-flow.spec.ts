@@ -66,15 +66,41 @@ test("full credits swap loop moves credits exactly once; double submit creates n
   const cookCtx = await authedContext(browser, "cook");
   const cookPage = await cookCtx.newPage();
   await cookPage.goto(`/swaps/${swap.id}`);
+  await expect(
+    cookPage.getByRole("button", { name: "Confirm Swap" }),
+  ).toBeVisible();
+  // While PENDING the location share stays hidden (PR #46 gate: the exact
+  // pickup pin is private until the swap is confirmed).
+  await expect(
+    cookPage.getByRole("link", { name: "Share location on WhatsApp" }),
+  ).toHaveCount(0);
   await cookPage.getByRole("button", { name: "Confirm Swap" }).click();
   await expectToast(cookPage, "Swap confirmed");
-  // WhatsApp handover appears once confirmed (the buyer has a phone number).
-  // Scope to the chat link by name: the swap page also has a "Share
-  // location on WhatsApp" link (wa.me/?text=...), so a bare
-  // a[href^="https://wa.me/"] matches two elements and fails strict mode.
+  // No "Chat on WhatsApp" link: PR #49 removed phone numbers from the swap
+  // API and the button built its wa.me link from the served number, so it is
+  // intentionally gone — the page says the buyer hasn't added a number.
   await expect(
     cookPage.getByRole("link", { name: "Chat on WhatsApp" }),
+  ).toHaveCount(0);
+  await expect(
+    cookPage.getByText("Buyer hasn't added a WhatsApp number yet"),
   ).toBeVisible();
+  // The location share appears once the swap is confirmed (PR #46 gate).
+  await expect(
+    cookPage.getByRole("link", { name: "Share location on WhatsApp" }),
+  ).toBeVisible();
+  // In-app chat is the contact route now: open it and send a message.
+  await cookPage.locator("button.fixed.bottom-24.right-4").click();
+  const chatInput = cookPage.getByPlaceholder("Type a message...");
+  await expect(chatInput).toBeVisible();
+  const chatText = `E2E pickup note ${Date.now()}`;
+  await chatInput.fill(chatText);
+  await chatInput.press("Enter");
+  await expect(cookPage.getByText(chatText)).toBeVisible();
+  // Close the chat panel so the pickup button is clickable again.
+  await cookPage
+    .locator("div.fixed.inset-x-0.bottom-0 button.w-8.h-8")
+    .click();
 
   // Either party confirms pickup; the cook is paid exactly once.
   await cookPage.getByRole("button", { name: "Confirm Pickup" }).click();

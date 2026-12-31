@@ -72,6 +72,24 @@ export function formatPickupTime(value: string | Date): string {
 }
 
 export function formatPickupRange(from: string | Date, to: string | Date): string {
+  // Same PKT calendar day: times only ("12:00 PM–2:00 PM").
+  // A window spanning days must show the end date, or a Dec 30 9:06 PM –
+  // Jan 2 9:06 PM window reads as "Today 9:06 PM–9:06 PM" and hides
+  // that the dish is available for three more days.
+  const fromDate = from instanceof Date ? from : new Date(from);
+  const toDate = to instanceof Date ? to : new Date(to);
+  if (!Number.isNaN(fromDate.getTime()) && !Number.isNaN(toDate.getTime())) {
+    const fp = partsInTimeZone(fromDate, PICKUP_TIME_ZONE);
+    const tp = partsInTimeZone(toDate, PICKUP_TIME_ZONE);
+    if (fp.year !== tp.year || fp.month !== tp.month || fp.day !== tp.day) {
+      const endDay = new Intl.DateTimeFormat("en-US", {
+        timeZone: PICKUP_TIME_ZONE,
+        month: "short",
+        day: "numeric",
+      }).format(toDate);
+      return `${formatPickupTime(from)} \u2013 ${endDay}, ${formatPickupTime(to)}`;
+    }
+  }
   return `${formatPickupTime(from)}\u2013${formatPickupTime(to)}`;
 }
 

@@ -16,6 +16,8 @@ interface NavigateMapProps {
   heading: number;
   hasArrived: boolean;
   theme: string | undefined;
+  /** Real road geometry from OSRM, or null — then the straight line is the fallback. */
+  routeGeometry?: [number, number][] | null;
 }
 
 export default function NavigateMap({
@@ -24,6 +26,7 @@ export default function NavigateMap({
   heading,
   hasArrived,
   theme,
+  routeGeometry,
 }: NavigateMapProps) {
   const userMarkerRef = useRef<L.Marker | null>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -144,13 +147,14 @@ export default function NavigateMap({
         </Popup>
       </Marker>
 
-      {/* Route line */}
+      {/* Route line — the real road geometry from OSRM when available;
+          the straight dashed line is only the fallback when OSRM fails. */}
       <Polyline
-        positions={[userLocation, dishLocation]}
+        positions={routeGeometry && routeGeometry.length > 1 ? routeGeometry : [userLocation, dishLocation]}
         color={hasArrived ? "#22c55e" : "#3b82f6"}
         weight={4}
         opacity={0.7}
-        dashArray={hasArrived ? undefined : "10, 10"}
+        dashArray={routeGeometry && routeGeometry.length > 1 ? undefined : hasArrived ? undefined : "10, 10"}
       />
 
       {/* Arrival circle (30m radius) */}

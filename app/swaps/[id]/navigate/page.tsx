@@ -7,6 +7,8 @@ import { useTheme } from "next-themes";
 import dynamic from "next/dynamic";
 import { useRouter, useParams } from "next/navigation";
 import toast from "react-hot-toast";
+import { estimateDrivingEtaMinutes, fetchDrivingRoute, type DrivingRoute } from "@/lib/route";
+import { haversineDistance } from "@/lib/geo";
 
 // Dynamically import Leaflet map to avoid SSR issues
 const NavigateMap = dynamic(() => import("@/app/swaps/[id]/navigate/NavigateMap"), {
@@ -31,11 +33,23 @@ export default function NavigatePage() {
   const [userLocation, setUserLocation] = useState<[number, number] | null>(null);
   const [heading, setHeading] = useState<number>(0);
   const [speed, setSpeed] = useState<number>(0);
-  const [distance, setDistance] = useState<number>(0);
-  const [eta, setEta] = useState<number>(0);
+  const [haversineDist, setHaversineDist] = useState<number>(0);
+  const [route, setRoute] = useState<DrivingRoute | null>(null);
   const [hasArrived, setHasArrived] = useState<boolean>(false);
   const [isBroadcasting, setIsBroadcasting] = useState<boolean>(false);
   const broadcastIntervalRef = useRef<NodeJS.Timeout | null>(null);
+  const routeOriginRef = useRef<[number, number] | null>(null);
+  const routeDishRef = useRef<string | null>(null);
+  const routeFetchingRef = useRef(false);
+
+  // Displayed distance/ETA: the OSRM road route when one has loaded, else
+  // the straight-line distance with a driving estimate. The ETA never
+  // falls back to a walking speed — a stationary phone has GPS speed 0,
+  // and the old 15 km/h fallback turned a 521 km trip into 2087 min.
+  const displayDistance = route?.distanceMeters ?? haversineDist;
+  const displayEta = route
+    ? route.durationSeconds / 60
+    : estimateDrivingEtaMinutes(haversineDist, speed);
 
   // Fetch swap details
   const { data: swapData, isLoading } = useQuery({
@@ -68,15 +82,6 @@ export default function NavigatePage() {
     return R * c; // Distance in meters
   };
 
-  // Calculate ETA based on speed
-  const calculateETA = (distanceMeters: number, speedKmh: number): number => {
-    if (speedKmh < 1) {
-      // Fallback to walking speed (15 km/h)
-      return (distanceMeters / 1000) / 15 * 60; // Minutes
-    }
-    return (distanceMeters / 1000) / speedKmh * 60; // Minutes
-  };
-
   // Start GPS tracking
   useEffect(() => {
     if (!swap) return;
@@ -93,13 +98,10 @@ export default function NavigatePage() {
         setHeading(gpsHeading || 0);
         setSpeed((gpsSpeed || 0) * 3.6); // Convert m/s to km/h
 
-        // Calculate distance
+        // Calculate distance (straight-line; the road route from OSRM
+        // overrides the display when it loads — see the route effect).
         const dist = calculateDistance(latitude, longitude, dishLocation[0], dishLocation[1]);
-        setDistance(dist);
-
-        // Calculate ETA
-        const estimatedMinutes = calculateETA(dist, (gpsSpeed || 0) * 3.6);
-        setEta(estimatedMinutes);
+        setHaversineDist(dist);
 
         // Check arrival (30 meters threshold)
         if (dist < 30 && !hasArrived) {
@@ -128,6 +130,43 @@ export default function NavigatePage() {
       navigator.geolocation.clearWatch(watchId);
     };
   }, [swap, hasArrived]);
+
+  // Fetch the real driving route from OSRM (road geometry + duration) for
+  // the map and the ETA. Refetched only when the dish changes or the user
+  // has moved 200 m since the last fetch — not on every GPS tick. Any
+  // failure leaves route null and the display falls back to the
+  // straight-line distance with a driving estimate.
+  useEffect(() => {
+    if (!userLocation || !swap) return;
+    const dishLoc: [number, number] = [swap.dish.latitude, swap.dish.longitude];
+    const dishKey = `${dishLoc[0]},${dishLoc[1]}`;
+    if (routeDishRef.current !== dishKey) {
+      routeDishRef.current = dishKey;
+      routeOriginRef.current = null;
+      setRoute(null);
+    }
+    const origin = routeOriginRef.current;
+    if (origin && route) {
+      const movedM = haversineDistance(origin[0], origin[1], userLocation[0], userLocation[1]) * 1000;
+      if (movedM < 200) return;
+    }
+    if (routeFetchingRef.current) return;
+    routeFetchingRef.current = true;
+    const originSnapshot: [number, number] = [userLocation[0], userLocation[1]];
+    fetchDrivingRoute(
+      { lat: userLocation[0], lng: userLocation[1] },
+      { lat: dishLoc[0], lng: dishLoc[1] }
+    )
+      .then((r) => {
+        if (r) {
+          setRoute(r);
+          routeOriginRef.current = originSnapshot;
+        }
+      })
+      .finally(() => {
+        routeFetchingRef.current = false;
+      });
+  }, [userLocation, swap, route]);
 
   // Broadcast location to cook every 4 seconds (REST POST — the cook polls
   // GET /api/swaps/[id]/location; Socket.IO live push was removed).
@@ -170,14 +209,8 @@ export default function NavigatePage() {
     if (!userLocation || !swap) return;
 
     const dishLocation = [swap.dish.latitude, swap.dish.longitude];
-    const url = `https://www.google.com/maps/dir/?api=1&origin=${userLocation[0]},${userLocation[1]}&destination=${dishLocation[0]},${dishLocation[1]}&travelmode=walking`;
+    const url = `https://www.google.com/maps/dir/?api=1&origin=${userLocation[0]},${userLocation[1]}&destination=${dishLocation[0]},${dishLocation[1]}&travelmode=driving`;
     window.open(url, "_blank");
-  };
-
-  // Handle call cook
-  const handleCall = () => {
-    if (!swap?.cook?.phone) return;
-    window.location.href = `tel:${swap.cook.phone}`;
   };
 
   // Handle confirm pickup
@@ -242,6 +275,7 @@ export default function NavigatePage() {
             heading={heading}
             hasArrived={hasArrived}
             theme={theme}
+            routeGeometry={route?.geometry ?? null}
           />
         ) : (
           <div className="flex items-center justify-center h-full bg-stone-200 dark:bg-stone-800">
@@ -302,29 +336,23 @@ export default function NavigatePage() {
         <div className="grid grid-cols-2 gap-3">
           <div className="bg-stone-50 dark:bg-stone-700/50 rounded-xl p-3 text-center">
             <div className="text-2xl font-bold text-stone-900 dark:text-stone-100">
-              {distance < 1000 ? `${Math.round(distance)}m` : `${(distance / 1000).toFixed(1)}km`}
+              {displayDistance < 1000 ? `${Math.round(displayDistance)}m` : `${(displayDistance / 1000).toFixed(1)}km`}
             </div>
             <div className="text-xs text-stone-500 dark:text-stone-400 mt-1">Distance</div>
           </div>
           <div className="bg-stone-50 dark:bg-stone-700/50 rounded-xl p-3 text-center">
             <div className="text-2xl font-bold text-stone-900 dark:text-stone-100">
-              {eta < 1 ? "< 1 min" : `${Math.round(eta)} min`}
+              {displayEta < 1 ? "< 1 min" : `${Math.round(displayEta)} min`}
             </div>
             <div className="text-xs text-stone-500 dark:text-stone-400 mt-1">ETA</div>
           </div>
         </div>
 
-        {/* Action buttons */}
+        {/* Action buttons — no Call button: the app promises "The app
+            shares no phone numbers", so no tel: link to the other party's
+            number. Contact routes are in-app chat and the user-chosen
+            WhatsApp share. */}
         <div className="flex gap-3">
-          <button
-            onClick={handleCall}
-            className="flex-1 bg-stone-100 dark:bg-stone-700 text-stone-700 dark:text-stone-300 py-3 rounded-xl font-semibold hover:bg-stone-200 dark:hover:bg-stone-600 transition-colors flex items-center justify-center gap-2"
-          >
-            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z" />
-            </svg>
-            Call
-          </button>
           <button
             onClick={handleNavigate}
             disabled={!userLocation}

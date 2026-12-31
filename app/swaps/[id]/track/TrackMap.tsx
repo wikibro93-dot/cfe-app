@@ -14,6 +14,8 @@ interface TrackMapProps {
   dishLocation: [number, number];
   cookLocation: [number, number] | null;
   theme: string | undefined;
+  /** Real road geometry from OSRM, or null — then the straight line is the fallback. */
+  routeGeometry?: [number, number][] | null;
 }
 
 export default function TrackMap({
@@ -21,6 +23,7 @@ export default function TrackMap({
   dishLocation,
   cookLocation,
   theme,
+  routeGeometry,
 }: TrackMapProps) {
   // Custom cook marker
   const createCookIcon = () => {
@@ -164,14 +167,16 @@ export default function TrackMap({
         </Popup>
       </Marker>
 
-      {/* Route line from cook to buyer */}
+      {/* Route line from cook to buyer — the real road geometry from OSRM
+          when available; the straight dashed line is only the fallback
+          when OSRM fails. */}
       {cookLocation && (
         <Polyline
-          positions={[cookLocation, buyerLocation]}
+          positions={routeGeometry && routeGeometry.length > 1 ? routeGeometry : [cookLocation, buyerLocation]}
           color="#22c55e"
           weight={4}
           opacity={0.7}
-          dashArray="10, 10"
+          dashArray={routeGeometry && routeGeometry.length > 1 ? undefined : "10, 10"}
         />
       )}
 

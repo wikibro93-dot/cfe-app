@@ -4,6 +4,7 @@ import type { Prisma } from "@prisma/client";
 import { getAuthUser, unauthorized, success, serverError, badRequest } from "@/lib/middleware";
 import { rateLimit } from "@/lib/ratelimit";
 import { validateDirectSwapOffer } from "@/lib/direct-swap";
+import { checkSwapDistance, resolveRequesterPoint } from "@/lib/swap-distance";
 
 // MONEY is deliberately excluded: no payment processing is integrated, so
 // a money swap can never be settled. It is rejected, not silently accepted.
@@ -65,7 +66,7 @@ export async function POST(req: NextRequest) {
     const user = await getAuthUser(req);
     if (!user) return unauthorized();
 
-    const { dishId, type, message, offeredDishId } = await req.json();
+    const { dishId, type, message, offeredDishId, requesterLat, requesterLng } = await req.json();
 
     if (!dishId || typeof dishId !== "string" || !type) {
       return badRequest("Dish ID and swap type are required");
@@ -111,6 +112,22 @@ export async function POST(req: NextRequest) {
       );
     }
     if (dish.status !== "AVAILABLE") return badRequest("Dish is not available");
+
+    // Swap distance gate (screenshot audit, 30 Dec 2026): food sharing is
+    // neighbourhood-scale — a swap across 521 km was requested and
+    // confirmed, which is practically wrong. Refuse when the requester's
+    // known point is more than 25 km from the dish pin. The point is the
+    // device location the client sends with the request, falling back to
+    // the requester's saved profile coordinates; with neither known the
+    // gate cannot compute and the request is allowed.
+    const requesterPoint = resolveRequesterPoint({
+      bodyLat: requesterLat,
+      bodyLng: requesterLng,
+      profileLatitude: user.latitude,
+      profileLongitude: user.longitude,
+    });
+    const distanceCheck = checkSwapDistance(requesterPoint, dish.latitude, dish.longitude);
+    if (!distanceCheck.allowed) return badRequest(distanceCheck.message);
 
     let creditAmount = 0;
 

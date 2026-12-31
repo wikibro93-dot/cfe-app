@@ -152,7 +152,7 @@ export function addSecurityHeaders(response: NextResponse): NextResponse {
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
       "font-src 'self' https://fonts.gstatic.com",
       "img-src 'self' data: blob: https://res.cloudinary.com https://nominatim.openstreetmap.org https://*.tile.openstreetmap.org https://*.tile.opentopomap.org https://*.basemaps.cartocdn.com https://lh3.googleusercontent.com https://graph.facebook.com https://platform-lookaside.fbsbx.com https://*.fbcdn.net",
-      "connect-src 'self' wss: https://nominatim.openstreetmap.org https://api.cloudinary.com https://exchangeratesapi.io https://*.googleapis.com https://api.mapbox.com",
+      "connect-src 'self' wss: https://nominatim.openstreetmap.org https://api.cloudinary.com https://exchangeratesapi.io https://*.googleapis.com https://api.mapbox.com https://router.project-osrm.org", // OSRM road routes (lib/route.ts) — keep in sync with middleware.ts
       "frame-src 'self' https://*.firebaseapp.com",
       "frame-ancestors 'none'",
     ].join("; ")

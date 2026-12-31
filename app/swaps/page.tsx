@@ -148,6 +148,14 @@ export default function SwapsPage() {
                           {swap.creditAmount > 0 && (
                             <span className="text-xs text-green-600 font-semibold">{swap.creditAmount} credits</span>
                           )}
+                          {/* DIRECT swaps name the dish offered in return
+                              (the list API already selects it) so the cook
+                              can see the offer at a glance. */}
+                          {swap.type === "DIRECT" && swap.offeredDish && (
+                            <span className="text-xs text-stone-500">
+                              🔄 Offers: {swap.offeredDish.title}
+                            </span>
+                          )}
                           <span className="text-xs text-stone-300">·</span>
                           <span className="text-xs text-stone-400">{format(new Date(swap.createdAt), "MMM d")}</span>
                         </div>

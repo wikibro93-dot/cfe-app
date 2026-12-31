@@ -22,7 +22,7 @@ import {
   Loader2,
 } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
-import { formatPickupDayLabel, formatPickupTime } from "@/lib/pickup-time";
+import { formatPickupDayLabel, formatPickupRange, formatPickupTime } from "@/lib/pickup-time";
 import { isRatingDue } from "@/lib/rating";
 import toast from "react-hot-toast";
 
@@ -194,6 +194,51 @@ export default function SwapDetailsPage() {
             </div>
           )}
         </div>
+
+        {/* Offered in return — DIRECT swaps only. The cook sees what they
+            receive before confirming; until now the swap UI never showed
+            the offer at all. Served in the public shape (rounded
+            coordinates, no exact address) by GET /api/swaps/[id]. */}
+        {swap.type === "DIRECT" && swap.offeredDish && (
+          <div className="bg-white rounded-2xl border border-stone-100 p-4">
+            <h4 className="font-bold text-stone-800 mb-1">Offered in return</h4>
+            <p className="text-xs text-stone-500 mb-3">
+              {isCook ? "You receive this dish in exchange." : "You offered this dish in exchange."}
+            </p>
+            <div className="flex items-start gap-4">
+              {(swap.offeredDish.images?.[0] ?? swap.offeredDish.image) && (
+                <img
+                  src={swap.offeredDish.images?.[0] ?? swap.offeredDish.image}
+                  alt={swap.offeredDish.title}
+                  className="w-24 h-24 rounded-xl object-cover"
+                />
+              )}
+              <div className="flex-1">
+                <h3 className="font-bold text-stone-800 text-lg">{swap.offeredDish.title}</h3>
+                {swap.offeredDish.description && (
+                  <p className="text-sm text-stone-600 mt-1">{swap.offeredDish.description}</p>
+                )}
+                <div className="flex flex-wrap items-center gap-4 mt-2">
+                  <span className="text-xs text-stone-500">{swap.offeredDish.priceCredits} credits</span>
+                  <span className="text-xs text-stone-500">{swap.offeredDish.servings} servings</span>
+                  <div className="flex items-center gap-1 text-xs text-stone-500">
+                    <MapPin size={14} />
+                    <span>{swap.offeredDish.city}, {swap.offeredDish.country}</span>
+                  </div>
+                  <div className="flex items-center gap-1 text-xs text-stone-500">
+                    <Calendar size={14} />
+                    <span>{formatPickupDayLabel(swap.offeredDish.pickupFrom) + ", " + formatPickupRange(swap.offeredDish.pickupFrom, swap.offeredDish.pickupTo)}</span>
+                  </div>
+                </div>
+                {swap.offeredDish.status !== "AVAILABLE" && (
+                  <p className="mt-2 text-xs font-semibold text-red-600">
+                    This dish is no longer available — the swap cannot be confirmed.
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Participants */}
         <div className="grid grid-cols-2 gap-3">

@@ -2,7 +2,8 @@ import { NextRequest } from "next/server";
 import { prisma } from "@/lib/db";
 import { getAuthUser, unauthorized, notFound, success, serverError, badRequest, forbidden } from "@/lib/middleware";
 import { rateLimit } from "@/lib/ratelimit";
-import { canConfirmDirectSwap } from "@/lib/direct-swap";
+import { canConfirmDirectSwap, validateDirectSwapOffer } from "@/lib/direct-swap";
+import { toPublicDish } from "@/lib/public-feed";
 
 // NOTE: live Socket.IO push was removed (see lib/socket.ts) — Vercel
 // serverless cannot run a long-lived Socket.IO server, and the emit calls
@@ -37,7 +38,15 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       return forbidden();
     }
 
-    return success(swap);
+    // The offered dish is served in its PUBLIC shape only (rounded
+    // coordinates, no exact address): the other party must not learn the
+    // offered dish's exact pickup pin before the swap is confirmed. (The
+    // main dish is still served raw — known follow-up from the PR #46
+    // UI-level gate, unchanged here.)
+    return success({
+      ...swap,
+      offeredDish: swap.offeredDish ? toPublicDish(swap.offeredDish) : null,
+    });
   } catch (error) {
     return serverError();
   }
@@ -56,7 +65,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
     const swap = await prisma.swap.findUnique({
       where: { id },
-      include: { dish: true, buyer: true, cook: true, rating: true },
+      include: { dish: true, offeredDish: true, buyer: true, cook: true, rating: true },
     });
 
     if (!swap) return notFound("Swap not found");
@@ -68,6 +77,22 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         if (swap.status !== "PENDING") return badRequest("Swap is not pending");
       // A direct swap with no dish offered in return can never be confirmed.
       if (!canConfirmDirectSwap(swap.type, swap.offeredDishId)) return badRequest("Direct swap has no dish offered in return — it cannot be confirmed");
+
+      // Re-validate the offered dish at confirm: the offer may have gone
+      // stale between request and confirm (live case, 30 Dec 2026 — the
+      // Gallery direct swap confirmed against an already-EXPIRED "Pulao").
+      // The offered dish must still exist, be AVAILABLE, and belong to
+      // the requester, or the cook would confirm a swap for a dish that
+      // is no longer there to give. Same validator as POST /api/swaps.
+      if (swap.type === "DIRECT" && swap.offeredDishId) {
+        const offerError = validateDirectSwapOffer({
+          offeredDishId: swap.offeredDishId,
+          offeredDish: swap.offeredDish ?? null,
+          requestedDishId: swap.dishId,
+          requesterId: swap.buyerId,
+        });
+        if (offerError) return badRequest(offerError);
+      }
 
         await prisma.swap.update({
           where: { id },

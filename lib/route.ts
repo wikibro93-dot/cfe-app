@@ -82,7 +82,14 @@ export async function fetchDrivingRoute(
     }
     if (geometry.length === 0) return null;
     return { distanceMeters, durationSeconds, geometry };
-  } catch {
+  } catch (err) {
+    // A blocked/failed route fetch must not fail silently — without this
+    // the navigate/track pages fall back to the straight line and nobody
+    // can tell the road route never loaded (e.g. CSP missing the host).
+    console.warn(
+      "fetchDrivingRoute failed — falling back to straight-line route:",
+      err
+    );
     return null;
   }
 }

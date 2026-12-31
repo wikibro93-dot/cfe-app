@@ -19,6 +19,10 @@ describe("addSecurityHeaders CSP", () => {
     expect(connectSrc()).toContain("https://nominatim.openstreetmap.org");
   });
 
+  it("allows the OSRM road-route host in connect-src (PR #49 fix #3)", () => {
+    expect(connectSrc()).toContain("https://router.project-osrm.org");
+  });
+
   it("still allows the other connect-src hosts", () => {
     const value = connectSrc();
     expect(value).toContain("https://api.cloudinary.com");

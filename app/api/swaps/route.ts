@@ -198,6 +198,25 @@ export async function POST(req: NextRequest) {
         });
         if (reserved.count !== 1) throw new Error("DISH_NOT_AVAILABLE");
 
+        // A DIRECT swap's offered dish is committed too: reserve it under
+        // the same guard, in the same transaction. Without this the
+        // offered dish stays AVAILABLE and keeps showing on the feed as
+        // Swappable while a pending swap already depends on it (live case,
+        // 31 Dec 2026 — "Uii" offered for "Jjjj" still listed on the
+        // feed). The conditional update is the race guard, same as above:
+        // a second request offering the same dish loses the race and the
+        // whole request fails with DISH_NOT_AVAILABLE. The offered dish
+        // leaves RESERVED only through this swap's own lifecycle — cancel
+        // releases it, pickup moves it to PICKED_UP, rate/auto-complete
+        // to COMPLETED — so it can never strand.
+        if (type === "DIRECT" && offeredDishIdForSwap) {
+          const reservedOffered = await tx.dish.updateMany({
+            where: { id: offeredDishIdForSwap, status: "AVAILABLE", pickupTo: { gt: now } },
+            data: { status: "RESERVED" },
+          });
+          if (reservedOffered.count !== 1) throw new Error("DISH_NOT_AVAILABLE");
+        }
+
         return tx.swap.create({
           data: {
             dishId,

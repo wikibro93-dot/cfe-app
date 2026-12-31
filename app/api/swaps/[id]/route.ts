@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { prisma } from "@/lib/db";
 import { getAuthUser, unauthorized, notFound, success, serverError, badRequest, forbidden } from "@/lib/middleware";
 import { rateLimit } from "@/lib/ratelimit";
-import { canConfirmDirectSwap, validateDirectSwapOffer } from "@/lib/direct-swap";
+import { canConfirmDirectSwap, validateDirectSwapOfferAtConfirm } from "@/lib/direct-swap";
 import { toPublicDish } from "@/lib/public-feed";
 
 // NOTE: live Socket.IO push was removed (see lib/socket.ts) — Vercel
@@ -81,11 +81,12 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       // Re-validate the offered dish at confirm: the offer may have gone
       // stale between request and confirm (live case, 30 Dec 2026 — the
       // Gallery direct swap confirmed against an already-EXPIRED "Pulao").
-      // The offered dish must still exist, be AVAILABLE, and belong to
-      // the requester, or the cook would confirm a swap for a dish that
-      // is no longer there to give. Same validator as POST /api/swaps.
+      // The offered dish must still exist and belong to the requester, and
+      // be AVAILABLE (legacy pending swaps, requested before the
+      // reservation fix) or RESERVED (held by this swap since request).
+      // Same validator family as POST /api/swaps, confirm-time variant.
       if (swap.type === "DIRECT" && swap.offeredDishId) {
-        const offerError = validateDirectSwapOffer({
+        const offerError = validateDirectSwapOfferAtConfirm({
           offeredDishId: swap.offeredDishId,
           offeredDish: swap.offeredDish ?? null,
           requestedDishId: swap.dishId,
@@ -133,6 +134,19 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
             where: { id: swap.dishId },
             data: { status: "PICKED_UP" },
           });
+
+          // A DIRECT swap hands over the offered dish too: it was reserved
+          // by this swap at request time, so it follows the requested dish
+          // through the lifecycle — PICKED_UP here, COMPLETED on rate or
+          // auto-complete. Without this the offered dish would strand
+          // RESERVED forever (the expire cron never touches RESERVED
+          // dishes, and auto-complete only completes PICKED_UP dishes).
+          if (swap.offeredDishId) {
+            await tx.dish.update({
+              where: { id: swap.offeredDishId },
+              data: { status: "PICKED_UP" },
+            });
+          }
 
           // Award credits to cook — balanceBefore/After are read fresh
           // inside the transaction (the old code used a stale snapshot).
@@ -240,6 +254,22 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
             where: { id: swap.dishId },
             data: { status: "AVAILABLE" },
           });
+
+          // Release the offered dish too: it was reserved by this swap at
+          // request time, so cancelling frees it exactly like the
+          // requested dish — unconditionally, mirroring the requested dish
+          // above. The feed filters pickupTo >= now and the expire cron
+          // flips past-window AVAILABLE dishes to EXPIRED, so a released
+          // dish whose window already closed still never shows as
+          // available. Legacy swaps (requested before the reservation fix)
+          // never reserved their offered dish; setting it AVAILABLE here
+          // is a no-op for them.
+          if (swap.offeredDishId) {
+            await tx.dish.update({
+              where: { id: swap.offeredDishId },
+              data: { status: "AVAILABLE" },
+            });
+          }
         });
 
         // Notify the other party about cancellation
@@ -286,6 +316,15 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
             where: { id: swap.dishId },
             data: { status: "COMPLETED" },
           });
+
+          // The offered dish completes with the swap, same as the
+          // requested dish — it was handed over at pickup.
+          if (swap.offeredDishId) {
+            await tx.dish.update({
+              where: { id: swap.offeredDishId },
+              data: { status: "COMPLETED" },
+            });
+          }
         });
 
         // Notify the cook about the rating

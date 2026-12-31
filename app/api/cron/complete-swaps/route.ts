@@ -48,10 +48,16 @@ export async function GET(request: NextRequest) {
   //    same transaction as the swap. No synthetic rating is created.
   const due = await prisma.swap.findMany({
     where: { status: "PICKED_UP", autoCompleteAt: { lt: now } },
-    select: { id: true, dishId: true, buyerId: true, cookId: true },
+    select: { id: true, dishId: true, offeredDishId: true, buyerId: true, cookId: true },
   });
   let autoCompleted = 0;
-    const dishIds: string[] = due.map((s: { dishId: string }) => s.dishId);
+    // Both dishes complete with the swap: the requested dish and, for a
+    // DIRECT swap, the offered dish (reserved at request, PICKED_UP at
+    // pickup — it follows the requested dish through the lifecycle).
+    const dishIds: string[] = due.flatMap((s: { dishId: string; offeredDishId: string | null }) => [
+      s.dishId,
+      ...(s.offeredDishId ? [s.offeredDishId] : []),
+    ]);
   if (due.length > 0) {
     const result = await prisma.$transaction(async (tx: any) => {
       const completed = await tx.swap.updateMany({

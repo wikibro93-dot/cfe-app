@@ -69,6 +69,18 @@ describe("GET /api/dishes", () => {
     );
   });
 
+  it("excludes reserved dishes from the feed", async () => {
+    // A dish reserved by a pending swap — requested dish, or an offered
+    // dish reserved by a DIRECT swap (31 Dec 2026) — must not show on
+    // the feed: the query only ever selects AVAILABLE dishes whose
+    // pickup window is still open.
+    const res = await listGet(makeReq("/api/dishes"));
+    expect(res.status).toBe(200);
+    const where = mockPrisma.dish.findMany.mock.calls[0][0].where;
+    expect(where.status).toBe("AVAILABLE");
+    expect(where.pickupTo.gte.getTime()).toBeLessThanOrEqual(Date.now());
+  });
+
   it("rejects invalid coordinates", async () => {
     const res = await listGet(makeReq("/api/dishes?lat=200&lng=0"));
     expect(res.status).toBe(400);

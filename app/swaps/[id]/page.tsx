@@ -147,7 +147,7 @@ export default function SwapDetailsPage() {
   return (
     <div>
       <Header title="Swap Details" />
-      <div className="px-4 py-6 space-y-6">
+      <div className="px-4 py-6 pb-24 space-y-6">
         {/* Status Badge */}
         <div className={`inline-flex items-center gap-2 px-4 py-2 rounded-full ${statusBadge.color}`}>
           <span className="text-lg">{statusBadge.icon}</span>
@@ -230,7 +230,7 @@ export default function SwapDetailsPage() {
                     <span>{formatPickupDayLabel(swap.offeredDish.pickupFrom) + ", " + formatPickupRange(swap.offeredDish.pickupFrom, swap.offeredDish.pickupTo)}</span>
                   </div>
                 </div>
-                {swap.offeredDish.status !== "AVAILABLE" && (
+                {swap.offeredDish.status !== "AVAILABLE" && swap.offeredDish.status !== "RESERVED" && (
                   <p className="mt-2 text-xs font-semibold text-red-600">
                     This dish is no longer available — the swap cannot be confirmed.
                   </p>

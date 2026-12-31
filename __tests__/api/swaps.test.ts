@@ -266,6 +266,64 @@ describe("POST /api/swaps", () => {
     expect(res.status).toBe(201);
   });
 
+  it("reserves the offered dish on a DIRECT swap, in the same transaction", async () => {
+    mockPrisma.dish.findUnique
+      .mockResolvedValueOnce({ ...mockDish, cook: mockCook })
+      .mockResolvedValueOnce({ ...mockDish, id: "dish-offered", cookId: mockUser.id });
+    const res = await createPost(
+      makeReq("/api/swaps", {
+        method: "POST",
+        body: { dishId: "dish-1", type: "DIRECT", offeredDishId: "dish-offered" },
+        user: mockUser,
+      })
+    );
+    expect(res.status).toBe(201);
+    // The offered dish is committed too: it must leave the feed while
+    // the swap is pending (live gap, 31 Dec 2026 — "Uii" offered for
+    // "Jjjj" still listed as AVAILABLE/Swappable). Same guard as the
+    // requested dish, so a second request offering it loses the race.
+    expect(mockPrisma.dish.updateMany).toHaveBeenCalledWith({
+      where: { id: "dish-offered", status: "AVAILABLE", pickupTo: { gt: expect.any(Date) } },
+      data: { status: "RESERVED" },
+    });
+  });
+
+  it("refuses a DIRECT swap when the offered dish loses the reservation race", async () => {
+    mockPrisma.dish.updateMany
+      .mockResolvedValueOnce({ count: 1 })
+      .mockResolvedValue({ count: 0 });
+    mockPrisma.dish.findUnique
+      .mockResolvedValueOnce({ ...mockDish, cook: mockCook })
+      .mockResolvedValueOnce({ ...mockDish, id: "dish-offered", cookId: mockUser.id });
+    const res = await createPost(
+      makeReq("/api/swaps", {
+        method: "POST",
+        body: { dishId: "dish-1", type: "DIRECT", offeredDishId: "dish-offered" },
+        user: mockUser,
+      })
+    );
+    expect(res.status).toBe(400);
+    expect((await readBody(res)).message).toBe("Dish is not available");
+    // The failed reservation rolls the whole request back: no swap.
+    expect(mockPrisma.swap.create).not.toHaveBeenCalled();
+  });
+
+  it("refuses a DIRECT swap offering a dish that is already reserved", async () => {
+    mockPrisma.dish.findUnique
+      .mockResolvedValueOnce({ ...mockDish, cook: mockCook })
+      .mockResolvedValueOnce({ ...mockDish, id: "dish-offered", cookId: mockUser.id, status: "RESERVED" });
+    const res = await createPost(
+      makeReq("/api/swaps", {
+        method: "POST",
+        body: { dishId: "dish-1", type: "DIRECT", offeredDishId: "dish-offered" },
+        user: mockUser,
+      })
+    );
+    expect(res.status).toBe(400);
+    expect((await readBody(res)).message).toMatch(/no longer available/i);
+    expect(mockPrisma.swap.create).not.toHaveBeenCalled();
+  });
+
   it("reports the dish as unavailable when the reservation loses the race", async () => {
     mockPrisma.dish.updateMany.mockResolvedValue({ count: 0 });
     mockPrisma.dish.findUnique
@@ -479,6 +537,19 @@ describe("PATCH /api/swaps/[id]", () => {
       expect((await readBody(res)).message).toBe("Swap confirmed");
     });
 
+    it("confirms a direct swap when the offered dish is RESERVED — held by this swap", async () => {
+      // The normal case after the reservation fix: POST /api/swaps
+      // reserves the offered dish at request time, so by confirm time it
+      // is RESERVED, not AVAILABLE. Refusing it here would make every
+      // new direct swap unconfirmable.
+      mockPrisma.swap.findUnique.mockResolvedValue(
+        directSwap({ offeredDish: { ...mockDish, id: "dish-2", cookId: "user-1", status: "RESERVED", isSwappable: true } })
+      );
+      const res = await patch({ action: "confirm" }, { ...mockUser, id: "cook-1" });
+      expect(res.status).toBe(200);
+      expect((await readBody(res)).message).toBe("Swap confirmed");
+    });
+
     it("refuses to confirm a direct swap whose offered dish expired", async () => {
       mockPrisma.swap.findUnique.mockResolvedValue(
         directSwap({ offeredDish: { ...mockDish, id: "dish-2", cookId: "user-1", status: "EXPIRED", isSwappable: true } })
@@ -570,6 +641,26 @@ describe("PATCH /api/swaps/[id]", () => {
       );
     });
 
+    it("moves the offered dish to PICKED_UP on pickup", async () => {
+      mockPrisma.swap.findUnique.mockResolvedValue({
+        ...mockSwap,
+        status: "CONFIRMED",
+        type: "DIRECT",
+        creditAmount: 0,
+        offeredDishId: "dish-2",
+      });
+      const res = await patch({ action: "pickup" });
+      expect(res.status).toBe(200);
+      // The offered dish is handed over at pickup too: it was reserved
+      // by this swap, so it follows the requested dish — without this it
+      // would strand RESERVED forever (the expire cron never touches
+      // RESERVED dishes).
+      expect(mockPrisma.dish.update).toHaveBeenCalledWith({
+        where: { id: "dish-2" },
+        data: { status: "PICKED_UP" },
+      });
+    });
+
     it("confirms pickup of a free swap without paying anyone", async () => {
       mockPrisma.swap.findUnique.mockResolvedValue({ ...mockSwap, status: "CONFIRMED", creditAmount: 0 });
       const res = await patch({ action: "pickup" });
@@ -621,6 +712,25 @@ describe("PATCH /api/swaps/[id]", () => {
       const res = await patch({ action: "cancel" });
       expect(res.status).toBe(200);
       expect(mockPrisma.creditTransaction.create).not.toHaveBeenCalled();
+    });
+
+    it("releases the offered dish back to AVAILABLE on cancel", async () => {
+      mockPrisma.swap.findUnique.mockResolvedValue({
+        ...mockSwap,
+        type: "DIRECT",
+        creditAmount: 0,
+        offeredDishId: "dish-2",
+      });
+      const res = await patch({ action: "cancel" });
+      expect(res.status).toBe(200);
+      // The offered dish was reserved by this swap at request time; the
+      // cancel frees it exactly like the requested dish, unconditionally
+      // (the feed filters pickupTo >= now, so a released dish whose
+      // window already closed still never shows as available).
+      expect(mockPrisma.dish.update).toHaveBeenCalledWith({
+        where: { id: "dish-2" },
+        data: { status: "AVAILABLE" },
+      });
     });
   });
 
@@ -675,6 +785,23 @@ describe("PATCH /api/swaps/[id]", () => {
       expect(mockPrisma.notification.create).toHaveBeenCalledWith(
         expect.objectContaining({ data: expect.objectContaining({ type: "SWAP_RATED" }) })
       );
+    });
+
+    it("completes the offered dish on rating", async () => {
+      mockPrisma.swap.findUnique.mockResolvedValue({
+        ...mockSwap,
+        status: "PICKED_UP",
+        type: "DIRECT",
+        offeredDishId: "dish-2",
+      });
+      const res = await patch({ action: "rate", score: 5, comment: "Delicious!" });
+      expect(res.status).toBe(200);
+      // The offered dish was handed over at pickup; it completes with
+      // the swap, same as the requested dish.
+      expect(mockPrisma.dish.update).toHaveBeenCalledWith({
+        where: { id: "dish-2" },
+        data: { status: "COMPLETED" },
+      });
     });
   });
 

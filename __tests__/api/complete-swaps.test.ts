@@ -117,6 +117,25 @@ describe("GET /api/cron/complete-swaps", () => {
     expect(mockPrisma.rating.create).not.toHaveBeenCalled();
   });
 
+  it("auto-completes the offered dish of a direct swap too", async () => {
+    mockSweep(
+      [],
+      [{ id: "swap-due", dishId: "dish-1", offeredDishId: "dish-2", buyerId: "user-1", cookId: "cook-1" }],
+      []
+    );
+
+    const res = await GET(authReq());
+    const body = await readBody(res);
+    expect(body).toEqual({ ok: true, backfilled: 0, autoCompleted: 1, remindersSent: 0 });
+    // The offered dish was reserved at request and picked up with the
+    // swap, so it completes with the requested dish — otherwise it would
+    // strand PICKED_UP forever.
+    expect(mockPrisma.dish.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ["dish-1", "dish-2"] }, status: "PICKED_UP" },
+      data: { status: "COMPLETED" },
+    });
+  });
+
   it("reminds only unrated buyers picked up more than 24h ago, and marks the reminder", async () => {
     const now = Date.now();
     const pickedUpAt = new Date(now - 30 * HOUR);

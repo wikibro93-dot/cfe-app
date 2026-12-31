@@ -15,6 +15,7 @@ app (production build) against a throwaway Postgres, on every PR.
 | `auth.spec.ts` | Sign-out sticks (no silent re-auth); anonymous feed/dish, no Request Swap |
 | `geolocation.spec.ts` | Live location granted (pin + city/country from the pin), denied (exact error, form intact), map tap, zoom never moves the pin |
 | `distance.spec.ts` | Displayed distance vs an independent haversine at ~1 km and ~8 km; Lahore-centre fallback with no viewer location |
+| `multi-scenario.spec.ts` | The real flows that caught live gaps on 30 Dec 2026: 25 km swap gate (API + UI), direct-swap no-offer / stale-offer refusal at confirm, driving ETA + OSRM road route, credits exactly once, share gate, multi-day pickup end date, track-page apostrophe, no phone numbers in the swap payload |
 
 ## Design rules
 

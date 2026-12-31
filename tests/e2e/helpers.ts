@@ -127,6 +127,10 @@ export async function authedContext(
   return context;
 }
 
+async function sleep(ms: number): Promise<void> {
+  await new Promise((r) => setTimeout(r, ms));
+}
+
 /** Minimal API client using the same Bearer token the app accepts. */
 export async function api<T>(
   userKey: UserKey | null,
@@ -138,21 +142,58 @@ export async function api<T>(
     "Content-Type": "application/json",
   };
   if (userKey) headers.Authorization = `Bearer ${users[userKey].token}`;
-  const res = await fetch(`${BASE_URL}${path}`, {
-    ...init,
-    headers: {
-      ...headers,
-      ...((init?.headers as Record<string, string> | undefined) ?? {}),
-    },
-  });
-  const text = await res.text();
-  let body: unknown;
-  try {
-    body = JSON.parse(text);
-  } catch {
-    body = text;
+  // The app's write rate limit is 30/min per IP — and in CI the limiter
+  // is the in-memory fallback, a FIXED 60s window (lib/ratelimit.ts):
+  // the 31st write inside a window gets 429 with retryAfter = seconds
+  // until the window resets. The multi-scenario suite does ~45 writes
+  // in ~90s, so a burst can cross the window edge — the pickup test died
+  // exactly this way. A 429 is safe to retry: rateLimit is the FIRST call
+  // in every write handler, so a rejected request changed nothing
+  // server-side (no double-create, no double credit move). Honor the
+  // server's retryAfter (Retry-After header, else the body's retryAfter)
+  // so the retry lands in a fresh window — a fixed short sleep does not:
+  // the old 6s sleep retried inside the same window and 429'd again.
+  // The sleep is capped at 50s so one retry still fits inside
+  // Playwright's 60s test timeout; attempts are bounded (3), and CI's
+  // own test retry is the backstop after that. No E2E test asserts a
+  // 429 response, so retrying here hides no intended assertion (the
+  // limiter itself is covered by Jest tests in __tests__/).
+  const maxAttempts = 3;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const res = await fetch(`${BASE_URL}${path}`, {
+      ...init,
+      headers: {
+        ...headers,
+        ...((init?.headers as Record<string, string> | undefined) ?? {}),
+      },
+    });
+    const text = await res.text();
+    let body: unknown;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      body = text;
+    }
+    if (res.status !== 429 || attempt === maxAttempts) {
+      return { status: res.status, body: body as T };
+    }
+    const headerAfter = Number(res.headers.get("Retry-After"));
+    const bodyAfter =
+      typeof body === "object" && body !== null
+        ? (body as { retryAfter?: unknown }).retryAfter
+        : undefined;
+    const retryAfter =
+      Number.isFinite(headerAfter) && headerAfter > 0
+        ? headerAfter
+        : typeof bodyAfter === "number" && bodyAfter > 0
+          ? bodyAfter
+          : 5;
+    // +1s past the reset so the retry lands in the fresh window, plus
+    // up to 2s of jitter so a burst of retries does not re-align.
+    await sleep(Math.min(retryAfter + 1, 50) * 1000 + Math.floor(Math.random() * 2000));
   }
-  return { status: res.status, body: body as T };
+  // Unreachable — the loop always returns on the last attempt.
+  throw new Error("api() retry loop ended without a response");
 }
 
 /**

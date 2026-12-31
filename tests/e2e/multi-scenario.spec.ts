@@ -5,7 +5,7 @@ import { Pool } from "pg";
 import {
   api,
   authedContext,
-  createDishAs as createDishViaApi,
+  createDishAs as createDish,
   expectToast,
   getCreditTransactions,
   getMyCredits,
@@ -62,10 +62,17 @@ async function sleep(ms: number): Promise<void> {
 }
 
 // The API rate limit is 30 writes/minute per IP (see playwright.config.ts
-// and tests/e2e/README.md). This file does ~40 writes, so the suite
-// paces itself: a short sleep after every test, plus one retry after a
-// 429 that honors the server's retryAfter. Without this the late tests
-// fail in setup with 429s instead of testing anything.
+// and tests/e2e/README.md) — and in CI the limiter is the in-memory
+// fallback, a FIXED 60s window (lib/ratelimit.ts). This file does ~45
+// writes in ~90s, including the navigate page's location broadcast (POST
+// /api/swaps/[id]/location every 4s while it is open), so a burst can
+// cross the window edge. Two layers keep it green: a short sleep after
+// every test spreads the writes, and api() itself retries a 429 honoring
+// the server's retryAfter (tests/e2e/helpers.ts) — that retry is what
+// saves a test whose setup write lands past the 30th in a window. The
+// old local createDish wrapper slept a fixed 6s and retried once, which
+// landed inside the same window and 429'd again; it is gone, do not
+// bring back a fixed-sleep retry.
 test.afterEach(async () => {
   await sleep(4000);
 });
@@ -81,21 +88,6 @@ async function with429Retry<T>(fn: () => Promise<{
     (first.body as { retryAfter?: number } | null)?.retryAfter ?? 5;
   await sleep((retryAfter + 1) * 1000);
   return fn();
-}
-
-/** createDishViaApi with one retry after a 429 (it throws instead of returning). */
-async function createDish(
-  ...args: Parameters<typeof createDishViaApi>
-): Promise<DishApi> {
-  try {
-    return await createDishViaApi(...args);
-  } catch (err) {
-    if (err instanceof Error && err.message.includes("HTTP 429")) {
-      await sleep(6000);
-      return createDishViaApi(...args);
-    }
-    throw err;
-  }
 }
 
 async function requestSwapAs(

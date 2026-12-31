@@ -1,4 +1,4 @@
-import { validateDirectSwapOffer, canConfirmDirectSwap } from "@/lib/direct-swap";
+import { validateDirectSwapOffer, validateDirectSwapOfferAtConfirm, canConfirmDirectSwap } from "@/lib/direct-swap";
 
 const requesterId = "user-requester";
 const requestedDishId = "dish-requested";
@@ -65,6 +65,60 @@ describe("validateDirectSwapOffer", () => {
         offeredDish: { ...validOfferedDish, isSwappable: false },
       }),
     ).toBe("The dish you offered is not available for direct swap");
+  });
+});
+describe("validateDirectSwapOfferAtConfirm", () => {
+  // Confirm-time variant (offered-dish reservation round, 31 Dec 2026):
+  // same checks as the request-time validator, except RESERVED is valid —
+  // a swap requested after the reservation fix holds its offered dish
+  // RESERVED from request time, so AVAILABLE-only would refuse every
+  // confirm. AVAILABLE stays valid for legacy pending swaps requested
+  // before the fix, whose offered dish was never reserved.
+  it("accepts a RESERVED offered dish — the normal case, held by this swap", () => {
+    expect(
+      validateDirectSwapOfferAtConfirm({
+        ...validArgs(),
+        offeredDish: { ...validOfferedDish, status: "RESERVED" },
+      }),
+    ).toBeNull();
+  });
+  it("accepts an AVAILABLE offered dish — legacy pending swaps", () => {
+    expect(validateDirectSwapOfferAtConfirm(validArgs())).toBeNull();
+  });
+  it("refuses an offered dish that expired after request", () => {
+    expect(
+      validateDirectSwapOfferAtConfirm({
+        ...validArgs(),
+        offeredDish: { ...validOfferedDish, status: "EXPIRED" },
+      }),
+    ).toBe("The dish you offered is no longer available");
+  });
+  it("refuses an offered dish that was picked up or completed elsewhere", () => {
+    expect(
+      validateDirectSwapOfferAtConfirm({
+        ...validArgs(),
+        offeredDish: { ...validOfferedDish, status: "PICKED_UP" },
+      }),
+    ).toBe("The dish you offered is no longer available");
+    expect(
+      validateDirectSwapOfferAtConfirm({
+        ...validArgs(),
+        offeredDish: { ...validOfferedDish, status: "COMPLETED" },
+      }),
+    ).toBe("The dish you offered is no longer available");
+  });
+  it("refuses an offered dish that belongs to someone else", () => {
+    expect(
+      validateDirectSwapOfferAtConfirm({
+        ...validArgs(),
+        offeredDish: { ...validOfferedDish, cookId: "user-someone-else" },
+      }),
+    ).toBe("You can only offer one of your own dishes in a direct swap");
+  });
+  it("refuses an offered dish that no longer exists", () => {
+    expect(
+      validateDirectSwapOfferAtConfirm({ ...validArgs(), offeredDish: null }),
+    ).toBe("The dish you offered could not be found");
   });
 });
 describe("canConfirmDirectSwap", () => {

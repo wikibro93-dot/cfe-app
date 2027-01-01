@@ -289,9 +289,13 @@ test("long-distance swap is refused in the UI: the dish page stops the request u
   await expect(
     page.getByRole("heading", { name: "Request Swap" }),
   ).toBeVisible();
-  await page
-    .getByLabel("Your dish to offer in return")
-    .selectOption(offered.id);
+  // See swap-flow.spec.ts: getByLabel cannot match this select (the
+  // app's <label> is an unassociated sibling). Same proven pattern as
+  // direct-swap.spec.ts: the modal has exactly one select.
+  await expect(
+    page.getByText("Your dish to offer in return"),
+  ).toBeVisible();
+  await page.locator("select").selectOption(offered.id);
   await page.getByRole("button", { name: "Confirm", exact: true }).click();
   await expectToast(page, "within 25 km");
 
@@ -335,10 +339,17 @@ test("direct swap with no dish offered is refused at request (API)", async () =>
   expect(notMine.status).toBe(400);
   expect(JSON.stringify(notMine.body)).toContain("your own dishes");
 
-  // The requester's own dish, but not marked swappable.
+  // The requester's own dish, but not marked swappable. It must be
+  // FREE: since the credit-removal model change a dish that is neither
+  // free nor swappable cannot be created at all (POST /api/dishes
+  // refuses it with "Offer the dish for free or allow swaps"), so the
+  // non-swappable offer is only expressible as a free dish — and the
+  // offer validation still refuses it below, because it checks
+  // isSwappable, not isFree.
   const notSwappable = await createDish("buyer", {
     title: `E2E Not Swappable ${Date.now()}`,
     isSwappable: false,
+    isFree: true,
   });
   const notSwappableOffer = await requestSwapAs("buyer", {
     dishId: target.id,

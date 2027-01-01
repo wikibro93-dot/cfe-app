@@ -24,9 +24,15 @@ test("full direct swap loop moves the offered dish exactly once; double submit c
   await expect(
     buyerPage.getByRole("heading", { name: "Request Swap" }),
   ).toBeVisible();
-  await buyerPage
-    .getByLabel("Your dish to offer in return")
-    .selectOption(offered.id);
+  // getByLabel cannot match this select: the app's <label> is a bare
+  // sibling with no htmlFor/id (it labels nothing), so Playwright finds
+  // no control — proven by a minimal repro. The proven pattern (see
+  // direct-swap.spec.ts) is getByText + locator("select"): the modal
+  // has exactly one select, the offered-dish picker.
+  await expect(
+    buyerPage.getByText("Your dish to offer in return"),
+  ).toBeVisible();
+  await buyerPage.locator("select").selectOption(offered.id);
   await buyerPage.getByRole("button", { name: "Confirm", exact: true }).click();
   await expectToast(buyerPage, "Swap requested! 🎉");
   await expect(buyerPage).toHaveURL(/\/swaps/);

@@ -66,6 +66,10 @@ export function badRequest(message: string) {
   return NextResponse.json({ message }, { status: 400 });
 }
 
+export function conflict(message: string) {
+  return NextResponse.json({ message }, { status: 409 });
+}
+
 export function notFound(message = "Not found") {
   return NextResponse.json({ message }, { status: 404 });
 }

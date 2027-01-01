@@ -364,6 +364,35 @@ describe("PUT /api/auth/me", () => {
     );
   });
 
+  it("returns 409 when the WhatsApp number is on another account", async () => {
+    mockPrisma.user.findUnique.mockImplementation(async (args: any) => {
+      if (args?.where?.phone) return { ...mockUser, id: "user-2", phone: args.where.phone };
+      if (args?.where?.id) return { ...mockUser };
+      return null;
+    });
+    const res = await mePut(
+      makeReq("/api/auth/me", {
+        method: "PUT",
+        body: { ...valid, phone: "+923414323482" },
+        user: mockUser,
+      })
+    );
+    expect(res.status).toBe(409);
+    expect((await readBody(res)).message).toMatch(/already added on another account/);
+    expect(mockPrisma.user.update).not.toHaveBeenCalled();
+  });
+
+  it("accepts re-saving the user's own WhatsApp number", async () => {
+    const res = await mePut(
+      makeReq("/api/auth/me", {
+        method: "PUT",
+        body: { ...valid, phone: mockUser.phone },
+        user: mockUser,
+      })
+    );
+    expect(res.status).toBe(200);
+  });
+
   it("accepts null bio, avatar and city", async () => {
     const res = await mePut(
       makeReq("/api/auth/me", {

@@ -211,7 +211,7 @@ describe("POST /api/auth/verify-otp", () => {
     expect(res.status).toBe(400);
   });
 
-  it("creates a new user with the 10-credit welcome bonus and sets the cookie", async () => {
+  it("creates a new user with no welcome bonus and sets the cookie", async () => {
     mockPrisma.oTP.findFirst.mockResolvedValue(validOtpRow());
     mockPrisma.user.findUnique.mockResolvedValue(null);
     mockPrisma.notification.count.mockResolvedValue(2);
@@ -225,8 +225,10 @@ describe("POST /api/auth/verify-otp", () => {
     expect(res.status).toBe(200);
     const body = await readBody(res);
     expect(body.user.name).toBe("New User");
-    expect(body.user.credits).toBe(10);
+    expect(body.user.credits).toBe(0);
     expect(body.unreadCount).toBe(2);
+    // No welcome bonus any more: no BONUS ledger entry is created.
+    expect(mockPrisma.creditTransaction.create).not.toHaveBeenCalled();
     // Invalid language/currency fall back to en/USD.
     expect(mockPrisma.$transaction).toHaveBeenCalled();
     const cookie = res.headers.get("set-cookie") ?? "";

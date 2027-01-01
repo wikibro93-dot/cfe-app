@@ -93,29 +93,6 @@ export async function PATCH(req: NextRequest) {
       case "verifyCook":
         await prisma.user.update({ where: { id: userId }, data: { isVerifiedCook: true } });
         break;
-      case "addCredits": {
-        const delta = parseFloat(value);
-        if (!Number.isFinite(delta)) return badRequest("Invalid credit amount");
-        // Admin grants are ledgered (the old code changed the balance with
-        // no record) and applied atomically with the ledger entry.
-        await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
-          await tx.user.update({
-            where: { id: userId },
-            data: { credits: { increment: delta } },
-          });
-          await tx.creditTransaction.create({
-            data: {
-              userId,
-              amount: delta,
-              type: "BONUS",
-              description: "Admin credit adjustment",
-              balanceBefore: target.credits,
-              balanceAfter: target.credits + delta,
-            },
-          });
-        });
-        break;
-      }
       default:
         return badRequest("Invalid action");
     }

@@ -27,8 +27,6 @@ const DishMap = dynamic(
 const DEFAULT_FILTERS: SearchFilters = {
   search: "",
   category: "ALL",
-  minCredits: "",
-  maxCredits: "",
   isFree: false,
   isSwappable: false,
   sortBy: "recent",
@@ -88,8 +86,6 @@ export default function FeedPage() {
     ...(filters.search ? { search: filters.search } : {}),
     ...(filters.isFree ? { isFree: "true" } : {}),
     ...(filters.isSwappable ? { isSwappable: "true" } : {}),
-    ...(filters.minCredits ? { minCredits: filters.minCredits } : {}),
-    ...(filters.maxCredits ? { maxCredits: filters.maxCredits } : {}),
     sortBy: filters.sortBy,
   });
 
@@ -172,7 +168,6 @@ export default function FeedPage() {
         category: d.category,
         status: d.status,
         cookName: d.cook?.name ?? "",
-        priceCredits: d.priceCredits,
         isFree: d.isFree,
         image: d.image,
       })) || [];

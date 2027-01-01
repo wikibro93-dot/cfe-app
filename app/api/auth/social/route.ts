@@ -102,7 +102,9 @@ export async function POST(req: NextRequest) {
         return badRequest("A name is required to create your account");
       }
 
-      // Create the user and the welcome-bonus ledger entry atomically.
+      // Create the user. No welcome bonus (model change, 1 Jan 2027):
+      // the 10 free credits were the fuel for fake-dish credit farming,
+      // so new accounts start at 0. Existing balances are untouched.
       user = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
         const created = await tx.user.create({
           data: {
@@ -115,18 +117,7 @@ export async function POST(req: NextRequest) {
             emailVerified: verifiedEmail !== null,
             language: lang,
             currency: curr,
-            credits: 10, // Welcome bonus
-          },
-        });
-
-        await tx.creditTransaction.create({
-          data: {
-            userId: created.id,
-            amount: 10,
-            type: "BONUS",
-            description: "Welcome bonus!",
-            balanceBefore: 0,
-            balanceAfter: 10,
+            credits: 0,
           },
         });
 

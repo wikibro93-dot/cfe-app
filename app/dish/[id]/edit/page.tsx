@@ -41,7 +41,6 @@ export default function EditDishPage() {
     description: "",
     category: "MAIN_COURSE",
     servings: "2",
-    priceCredits: "5",
     pickupFrom: "",
     pickupTo: "",
     address: "",
@@ -114,7 +113,6 @@ export default function EditDishPage() {
       description: dish.description || "",
       category: dish.category || "MAIN_COURSE",
       servings: String(dish.servings ?? 2),
-      priceCredits: String(dish.priceCredits ?? 5),
       pickupFrom: pickupFromLocal,
       pickupTo: pickupToLocal,
       address: dish.address || "",
@@ -167,7 +165,12 @@ export default function EditDishPage() {
 
   const handleSubmit = async () => {
     if (!form.title.trim()) return toast.error("Add a dish title");
-    if (!form.pickupFrom || !form.pickupTo) return toast.error("Set pickup time"); const dishError = validateDishInput({ pickupFrom: form.pickupFrom, pickupTo: form.pickupTo, priceCredits: form.isFree ? undefined : Number(form.priceCredits), isFree: form.isFree }); if (dishError) return toast.error(dishError);
+    if (!form.pickupFrom || !form.pickupTo) return toast.error("Set pickup time"); const dishError = validateDishInput({ pickupFrom: form.pickupFrom, pickupTo: form.pickupTo }); if (dishError) return toast.error(dishError);
+    // With no credit buying, a dish that is neither free nor swappable
+    // could never be requested.
+    if (!form.isFree && !form.isSwappable) {
+      return toast.error("Offer the dish for free or allow swaps");
+    }
     if (!location) return toast.error("Set your location");
 
     setLoading(true);
@@ -323,22 +326,14 @@ export default function EditDishPage() {
           </div>
         </div>
 
-        {/* Servings + Price */}
-        <div className="grid grid-cols-2 gap-3">
+        {/* Servings */}
+        <div>
           <Input
             label="Servings *"
             type="number"
             min="1"
             value={form.servings}
             onChange={(e) => setForm((f) => ({ ...f, servings: e.target.value }))}
-          />
-          <Input
-            label="Credits"
-            type="number"
-            min="0"
-            value={form.priceCredits}
-            onChange={(e) => setForm((f) => ({ ...f, priceCredits: e.target.value }))}
-            disabled={form.isFree}
           />
         </div>
 
@@ -449,7 +444,7 @@ export default function EditDishPage() {
         <div className="bg-white rounded-2xl border border-stone-100 divide-y divide-stone-100">
           {[
             { key: "isSwappable", label: "Allow dish swaps", emoji: "🔄", desc: "Others can offer a swap" },
-            { key: "isFree", label: "Offer for free", emoji: "💚", desc: "No credits needed" },
+            { key: "isFree", label: "Offer for free", emoji: "💚", desc: "Anyone can claim it" },
           ].map(({ key, label, emoji, desc }) => (
             <div key={key} className="flex items-center justify-between p-4">
               <div>

@@ -4,20 +4,19 @@ import {
   authedContext,
   createDishAs,
   expectToast,
-  getCreditTransactions,
-  getMyCredits,
   type SwapApi,
 } from "./helpers";
 
-test("full credits swap loop moves credits exactly once; double submit creates no duplicate", async ({
+test("full direct swap loop moves the offered dish exactly once; double submit creates no duplicate", async ({
   browser,
 }) => {
   const title = `E2E Swap Biryani ${Date.now()}`;
-  const dish = await createDishAs("cook", { title, priceCredits: 5 });
-  const buyerBefore = await getMyCredits("buyer");
-  const cookBefore = await getMyCredits("cook");
+  const dish = await createDishAs("cook", { title });
+  const offered = await createDishAs("buyer", {
+    title: `E2E Offer Daal ${Date.now()}`,
+  });
 
-  // Buyer requests the swap as CREDITS.
+  // Buyer requests the swap as DIRECT, offering their own dish.
   const buyerCtx = await authedContext(browser, "buyer");
   const buyerPage = await buyerCtx.newPage();
   await buyerPage.goto(`/dish/${dish.id}`);
@@ -25,15 +24,15 @@ test("full credits swap loop moves credits exactly once; double submit creates n
   await expect(
     buyerPage.getByRole("heading", { name: "Request Swap" }),
   ).toBeVisible();
-  await expect(buyerPage.getByText("Your balance:")).toContainText(
-    `${buyerBefore} credits`,
-  );
+  await buyerPage
+    .getByLabel("Your dish to offer in return")
+    .selectOption(offered.id);
   await buyerPage.getByRole("button", { name: "Confirm", exact: true }).click();
   await expectToast(buyerPage, "Swap requested! 🎉");
   await expect(buyerPage).toHaveURL(/\/swaps/);
 
-  // Credits are reserved at request time; the dish is reserved; exactly one swap exists.
-  expect(await getMyCredits("buyer")).toBe(buyerBefore - 5);
+  // The dish is reserved; exactly one swap exists; the offered dish is
+  // reserved too (PR #53 — it is committed to this swap now).
   const { body: swapsBody } = await api<{ swaps: SwapApi[] }>(
     "buyer",
     "/api/swaps?role=buyer",
@@ -42,17 +41,28 @@ test("full credits swap loop moves credits exactly once; double submit creates n
   expect(swaps).toHaveLength(1);
   const swap = swaps[0];
   expect(swap.status).toBe("PENDING");
-  expect(swap.creditAmount).toBe(5);
+  expect(swap.type).toBe("DIRECT");
+  expect(swap.offeredDishId).toBe(offered.id);
   const { body: dishAfterRequest } = await api<{ status: string }>(
     "buyer",
     `/api/dishes/${dish.id}`,
   );
   expect(dishAfterRequest.status).toBe("RESERVED");
+  const { body: offeredAfterRequest } = await api<{ status: string }>(
+    "buyer",
+    `/api/dishes/${offered.id}`,
+  );
+  expect(offeredAfterRequest.status).toBe("RESERVED");
 
   // Double submit (same request again) is rejected; still exactly one swap.
   const dup = await api<{ message?: string }>("buyer", "/api/swaps", {
     method: "POST",
-    body: JSON.stringify({ dishId: dish.id, type: "CREDITS", message: "again" }),
+    body: JSON.stringify({
+      dishId: dish.id,
+      type: "DIRECT",
+      offeredDishId: offered.id,
+      message: "again",
+    }),
   });
   expect(dup.status).toBe(400);
   expect(JSON.stringify(dup.body)).toContain("already have a pending swap");
@@ -102,19 +112,16 @@ test("full credits swap loop moves credits exactly once; double submit creates n
     .locator("div.fixed.inset-x-0.bottom-0 button.w-8.h-8")
     .click();
 
-  // Either party confirms pickup; the cook is paid exactly once.
+  // Either party confirms pickup; the offered dish moves exactly once.
   await cookPage.getByRole("button", { name: "Confirm Pickup" }).click();
   await expectToast(cookPage, "Pickup confirmed");
-  expect(await getMyCredits("cook")).toBe(cookBefore + 5);
-  expect(await getMyCredits("buyer")).toBe(buyerBefore - 5);
-  const txs = await getCreditTransactions("cook");
-  const earned = txs.filter(
-    (t) => t.type === "EARNED" && t.description.includes(title),
-  );
-  expect(earned).toHaveLength(1);
-  expect(earned[0].amount).toBe(5);
   const { body: swapAfter } = await api<SwapApi>("cook", `/api/swaps/${swap.id}`);
   expect(swapAfter.status).toBe("PICKED_UP");
+  const { body: offeredAfterPickup } = await api<{ status: string }>(
+    "cook",
+    `/api/dishes/${offered.id}`,
+  );
+  expect(offeredAfterPickup.status).toBe("PICKED_UP");
 
   await buyerCtx.close();
   await cookCtx.close();

@@ -59,16 +59,13 @@ export function effectivePriceCredits(
   return priceCredits;
 }
 
-/** Window + price guards together, window first. */
+/** Window guard (model change, 1 Jan 2027: dishes carry no credit price
+ * any more, so there is no price to validate here). validatePriceCredits
+ * below is kept for the legacy priced dishes still in the database. */
 export function validateDishInput(input: {
   pickupFrom: Date | string | null | undefined;
   pickupTo: Date | string | null | undefined;
-  priceCredits?: number | null;
-  isFree?: boolean;
   now?: Date;
 }): string | null {
-  return (
-    validatePickupWindow(input.pickupFrom, input.pickupTo, input.now) ??
-    validatePriceCredits(input.priceCredits, input.isFree ?? false)
-  );
+  return validatePickupWindow(input.pickupFrom, input.pickupTo, input.now);
 }

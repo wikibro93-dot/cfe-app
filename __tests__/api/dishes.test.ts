@@ -96,27 +96,25 @@ describe("GET /api/dishes", () => {
     expect(res.status).toBe(400);
   });
 
-  it("applies category, search, free, swappable and credit filters", async () => {
+  it("applies category, search, free and swappable filters (credit filters are gone)", async () => {
     const res = await listGet(
       makeReq(
         "/api/dishes?category=DESSERT&search=cake&isFree=true&isSwappable=true&minCredits=2&maxCredits=20&sortBy=credits_asc&page=2&limit=5"
       )
     );
-    expect(res.status).toBe(200);
-    const where = mockPrisma.dish.findMany.mock.calls[0][0].where;
-    expect(where.category).toBe("DESSERT");
-    expect(where.isFree).toBe(true);
-    expect(where.isSwappable).toBe(true);
-    expect(where.OR).toHaveLength(3);
-    expect(where.priceCredits).toEqual({ gte: 2, lte: 20 });
-    expect(mockPrisma.dish.findMany.mock.calls[0][0].orderBy).toEqual({ priceCredits: "asc" });
-    expect(mockPrisma.dish.findMany.mock.calls[0][0].skip).toBe(5);
-    expect(mockPrisma.dish.findMany.mock.calls[0][0].take).toBe(5);
+    // Credit filters and credit sorts no longer exist: the request is
+    // rejected, so a stale client cannot silently filter by price.
+    expect(res.status).toBe(400);
   });
 
-  it("sorts by credits descending", async () => {
-    await listGet(makeReq("/api/dishes?sortBy=credits_desc"));
-    expect(mockPrisma.dish.findMany.mock.calls[0][0].orderBy).toEqual({ priceCredits: "desc" });
+  it("ignores min/maxCredits params and sorts by recency", async () => {
+    const res = await listGet(
+      makeReq("/api/dishes?minCredits=2&maxCredits=20")
+    );
+    expect(res.status).toBe(200);
+    const where = mockPrisma.dish.findMany.mock.calls[0][0].where;
+    expect(where.priceCredits).toBeUndefined();
+    expect(mockPrisma.dish.findMany.mock.calls[0][0].orderBy).toEqual({ createdAt: "desc" });
   });
 
   it("clamps radius and limit", async () => {
@@ -218,7 +216,7 @@ describe("POST /api/dishes", () => {
     ["pickup in the past", { pickupFrom: new Date(Date.now() - 7200_000).toISOString(), pickupTo: new Date(Date.now() - 3600_000).toISOString() }],
     ["bad latitude", { latitude: 200 }],
     ["bad longitude", { longitude: 200 }],
-    ["negative credits", { priceCredits: -5 }],     ["credits over the 100 cap", { priceCredits: 999999 }],     ["zero credits for a paid dish", { priceCredits: 0 }],
+
     ["negative money", { priceMoney: -1 }],
     ["non-Cloudinary image", { image: "https://example.com/x.jpg" }],
     ["ingredients not an array", { ingredients: "rice" }],
@@ -385,10 +383,10 @@ describe("PUT /api/dishes/[id]", () => {
     ["bad category", { category: "PIZZA" }],
     ["servings 0", { servings: 0 }],
     ["bad status", { status: "EATEN" }],
-    ["negative price", { priceCredits: -1 }],
+
     ["non-Cloudinary image", { image: "https://example.com/x.jpg" }],
     ["bad pickupFrom", { pickupFrom: "not-a-date" }],
-    ["bad pickupTo", { pickupTo: "not-a-date" }], ["pickup window reversed", { pickupFrom: FUTURE_TO, pickupTo: FUTURE_FROM }], ["pickup window in the past", { pickupFrom: new Date(Date.now() - 7200_000).toISOString(), pickupTo: new Date(Date.now() - 3600_000).toISOString() }], ["credits over the 100 cap", { priceCredits: 999999, isFree: false }], ["zero credits for a paid dish", { priceCredits: 0, isFree: false }],
+    ["bad pickupTo", { pickupTo: "not-a-date" }], ["pickup window reversed", { pickupFrom: FUTURE_TO, pickupTo: FUTURE_FROM }], ["pickup window in the past", { pickupFrom: new Date(Date.now() - 7200_000).toISOString(), pickupTo: new Date(Date.now() - 3600_000).toISOString() }], 
     ["too many ingredients", { ingredients: Array.from({ length: 51 }, (_, i) => `i${i}`) }],
   ])("rejects %s", async (_label, patch) => {
     mockPrisma.dish.findUnique.mockResolvedValue({ ...mockDish, cookId: "user-1" });

@@ -44,7 +44,7 @@ export default function DishDetailPage() {
     return () => { cancelled = true; };
   }, [user, setUser]);
 
-  const [swapType, setSwapType] = useState<"CREDITS" | "DIRECT" | "FREE">("CREDITS");
+  const [swapType, setSwapType] = useState<"DIRECT" | "FREE">("DIRECT");
   const [message, setMessage] = useState("");
   const [requesting, setRequesting] = useState(false);
   const [showSwapModal, setShowSwapModal] = useState(false);
@@ -192,7 +192,7 @@ export default function DishDetailPage() {
             {dish.isFree ? (
               <span className="text-green-600 font-bold text-xl">Free 💚</span>
             ) : (
-              <span className="text-green-600 font-bold text-xl">{dish.priceCredits} cr</span>
+              <span className="text-green-600 font-bold text-xl">Swap Dish 🔄</span>
             )}
           </div>
         </div>
@@ -268,7 +268,7 @@ export default function DishDetailPage() {
           <div>
             <p className="text-xs font-bold text-stone-500 uppercase tracking-wide mb-2">📍 Pickup Location</p>
             <DishMap
-              markers={[{ id: dish.id, lat: dish.latitude, lng: dish.longitude, title: dish.title, category: dish.category, status: dish.status, cookName: dish.cook?.name ?? "", priceCredits: dish.priceCredits, isFree: dish.isFree }]}
+              markers={[{ id: dish.id, lat: dish.latitude, lng: dish.longitude, title: dish.title, category: dish.category, status: dish.status, cookName: dish.cook?.name ?? "", isFree: dish.isFree }]}
               center={{ lat: dish.latitude, lng: dish.longitude }}
               zoom={15}
               height="200px"
@@ -300,7 +300,7 @@ export default function DishDetailPage() {
         {canSwap && user && (
           <div className="space-y-3">
             {!showSwapModal ? (
-              <Button fullWidth size="lg" onClick={() => { setShowSwapModal(true); loadMyDishes(); }}>
+              <Button fullWidth size="lg" onClick={() => { setSwapType(dish.isSwappable ? "DIRECT" : "FREE"); setShowSwapModal(true); loadMyDishes(); }}>
                 🔄 Request Swap
               </Button>
             ) : (
@@ -310,7 +310,6 @@ export default function DishDetailPage() {
                 {/* Swap type */}
                 <div className="flex gap-2">
                   {[
-                    { type: "CREDITS", label: `${dish.priceCredits} Credits`, show: !dish.isFree, disabled: false },
                     { type: "DIRECT", label: "Swap Dish", show: dish.isSwappable, disabled: !loadingMyDishes && myDishes.length === 0 },
                     { type: "FREE", label: "Free", show: dish.isFree, disabled: false },
                   ].filter((t) => t.show).map(({ type, label, disabled }) => (
@@ -362,11 +361,6 @@ export default function DishDetailPage() {
             ) : null}
           </div>
         )}
-        {swapType === "CREDITS" && (
-                  <p className="text-xs text-stone-400">
-                    Your balance: <strong>{user?.credits || 0} credits</strong> → will deduct {dish.priceCredits} credits
-                  </p>
-                )}
                 {distance !== null && distance > MAX_SWAP_DISTANCE_KM && (
                   <p className="text-xs font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
                     This dish is {distance.toFixed(1)} km away — swaps are for nearby pickup (within {MAX_SWAP_DISTANCE_KM} km).

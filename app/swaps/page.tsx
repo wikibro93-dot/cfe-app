@@ -25,7 +25,7 @@ const TYPE_EMOJI: Record<string, string> = {
 };
 
 export default function SwapsPage() {
-  const { user, updateCredits } = useAppStore();
+  const { user } = useAppStore();
   const queryClient = useQueryClient();
   const [role, setRole] = useState<"all" | "buyer" | "cook">("all");
   const [actionLoading, setActionLoading] = useState<string | null>(null);
@@ -54,17 +54,6 @@ export default function SwapsPage() {
       if (!res.ok) throw new Error(data.message);
       toast.success(data.message);
       queryClient.invalidateQueries({ queryKey: ["swaps"] });
-
-      // Update credits after actions that affect credits
-      if (action === "pickup" || action === "cancel") {
-        // Fetch updated user data to get new credit balance
-        // (/api/auth/me returns the user fields at the top level, not nested.)
-        const userRes = await fetch("/api/auth/me", { credentials: "same-origin" });
-        const userData = await userRes.json();
-        if (userData?.credits !== undefined) {
-          updateCredits(userData.credits);
-        }
-      }
     } catch (err: any) {
       toast.error(err.message || "Action failed");
     } finally {

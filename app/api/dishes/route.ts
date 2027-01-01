@@ -4,7 +4,7 @@ import { prisma } from "@/lib/db";
 import { getAuthUser, unauthorized, success, serverError, badRequest } from "@/lib/middleware";
 import { getBoundingBox, distanceFromViewer, resolveDishPlace, resolveServerViewerPoint } from "@/lib/geo";
 import { rateLimit } from "@/lib/ratelimit";
-import { toPublicDish } from "@/lib/public-feed"; import { validatePickupWindow, validatePriceCredits } from "@/lib/dish-validation";
+import { toPublicDish } from "@/lib/public-feed"; import { validatePickupWindow } from "@/lib/dish-validation";
 import { parsePickupInstant } from "@/lib/pickup-time";import { normalizeDishImages, validateDishImages } from "@/lib/dish-images";
 
 type DishWithCook = Prisma.DishGetPayload<{
@@ -50,8 +50,6 @@ export async function GET(req: NextRequest) {
     const skip = (page - 1) * limit;
     const isFree = searchParams.get("isFree") === "true";
     const isSwappable = searchParams.get("isSwappable") === "true";
-    const minCredits = searchParams.get("minCredits");
-    const maxCredits = searchParams.get("maxCredits");
     const sortBy = searchParams.get("sortBy") || "recent";
     const cookIdParam = searchParams.get("cookId");
 
@@ -61,7 +59,7 @@ export async function GET(req: NextRequest) {
     if (category && category !== "ALL" && !CATEGORIES.includes(category)) {
       return badRequest("Invalid category");
     }
-    if (!["recent", "credits_asc", "credits_desc"].includes(sortBy)) {
+    if (!["recent", "distance"].includes(sortBy)) {
       return badRequest("Invalid sortBy");
     }
 
@@ -122,8 +120,6 @@ export async function GET(req: NextRequest) {
 
     if (isFree) whereClause.isFree = true;
     if (isSwappable) whereClause.isSwappable = true;
-    if (minCredits) whereClause.priceCredits = { ...(typeof whereClause.priceCredits === "object" ? whereClause.priceCredits as object : {}), gte: parseFloat(minCredits) };
-    if (maxCredits) whereClause.priceCredits = { ...(typeof whereClause.priceCredits === "object" ? whereClause.priceCredits as object : {}), lte: parseFloat(maxCredits) };
 
     const [dishes, total] = await Promise.all([
       prisma.dish.findMany({
@@ -141,7 +137,7 @@ export async function GET(req: NextRequest) {
           },
           _count: { select: { swaps: true } },
         },
-        orderBy: sortBy === "credits_asc" ? { priceCredits: "asc" } : sortBy === "credits_desc" ? { priceCredits: "desc" } : { createdAt: "desc" },
+        orderBy: { createdAt: "desc" },
         skip,
         take: limit,
       }),
@@ -213,13 +209,18 @@ export async function POST(req: NextRequest) {
       return badRequest("Pickup times must be valid dates.");
     }
     const windowError = validatePickupWindow(from, to); if (windowError) return badRequest(windowError);
+    // Model change, 1 Jan 2027: with no credit buying, a dish that is
+    // neither free nor swappable could never be requested.
+    if (isFree !== true && isSwappable === false) {
+      return badRequest("Offer the dish for free or allow swaps");
+    }
     const lat = parseFloat(latitude);
     const lng = parseFloat(longitude);
     if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
       return badRequest("A valid pickup location is required");
     }
-    const credits = priceCredits === undefined || priceCredits === "" ? 0 : parseFloat(priceCredits);
-    const priceProvided = priceCredits !== undefined && priceCredits !== null && priceCredits !== ""; const priceError = validatePriceCredits(priceProvided ? credits : undefined, isFree === true); if (priceError) return badRequest(priceError);
+    // Model change, 1 Jan 2027: dishes carry no credit price any more
+    // (direct swap + free only). A supplied priceCredits is ignored.
     const money = priceMoney === undefined || priceMoney === null || priceMoney === "" ? null : parseFloat(priceMoney);
     if (money !== null && (!Number.isFinite(money) || money < 0)) return badRequest("Invalid money price");
     const imagesError = validateDishImages(body.images);   if (imagesError) return badRequest(imagesError);   if (Array.isArray(body.images) && body.images.some((u: unknown) => typeof u !== "string" || !isCloudinaryUrl(u))) return badRequest("Dish images must be Cloudinary upload URLs");   const images = normalizeDishImages(body.images, image);   if (image !== undefined && image !== null && image !== "" && !isCloudinaryUrl(image)) {
@@ -252,7 +253,7 @@ export async function POST(req: NextRequest) {
         servings: servingsNum,
         quantity: quantity || servings.toString(),
         unit: unit || "servings",
-        priceCredits: isFree === true ? 0 : credits,
+        priceCredits: 0, // No credit price (model change, 1 Jan 2027).
         priceMoney: money,
         currency,
         pickupFrom: from,

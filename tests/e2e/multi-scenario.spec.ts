@@ -7,8 +7,6 @@ import {
   authedContext,
   createDishAs as createDish,
   expectToast,
-  getCreditTransactions,
-  getMyCredits,
   haversineKm,
   loadState,
   type DishApi,
@@ -24,7 +22,7 @@ import {
  *   PASS (regression tests — the guard already exists):
  *     - direct swap with no dish is refused at request (API)
  *     - legacy no-offer direct swap is refused at confirm
- *     - pickup credits move exactly once
+ *     - pickup moves the offered dish exactly once
  *     - share button hidden while pending, shown once confirmed
  *   FAIL (the gaps found on 30 Dec — these need the fix round):
  *     - long-distance swap refused (25 km gate) — API + UI
@@ -139,7 +137,6 @@ async function createDishWithWindow(
       category: "MAIN_COURSE",
       servings: 2,
       quantity: "2",
-      priceCredits: 5,
       pickupFrom: from.toISOString(),
       pickupTo: to.toISOString(),
       latitude: input.latitude ?? LAHORE_PIN.lat,
@@ -168,20 +165,24 @@ async function createDishWithWindow(
 }
 
 /**
- * Request a CREDITS swap from NEAR the dish (inside the 25 km gate) and
+ * Request a DIRECT swap from NEAR the dish (inside the 25 km gate) and
  * have the cook confirm it — the shared setup for the navigate/track
  * scenarios. The buyer "travels" afterwards by opening the page with an
  * emulated far-away position; the request itself must pass the gate, so
  * it is made from near the pin.
  */
-async function confirmedCreditsSwapNearDish(
+async function confirmedDirectSwapNearDish(
   browser: Browser,
   title: string,
 ): Promise<SwapApi> {
-  const dish = await createDish("cook", { title, priceCredits: 5 });
+  const dish = await createDish("cook", { title });
+  const offered = await createDish("buyer", {
+    title: `E2E Offer ${Date.now()}`,
+  });
   const req = await requestSwapAs("buyer", {
     dishId: dish.id,
-    type: "CREDITS",
+    type: "DIRECT",
+    offeredDishId: offered.id,
     message: "multi-scenario setup",
     requesterLat: LAHORE_PIN.lat,
     requesterLng: LAHORE_PIN.lng,
@@ -220,11 +221,15 @@ test("long-distance swap is refused: a buyer 500+ km away cannot request the dis
     latitude: LAHORE_PIN.lat,
     longitude: LAHORE_PIN.lng,
   });
+  const offered = await createDish("buyer", {
+    title: `E2E Far Offer ${Date.now()}`,
+  });
 
   // The request carries the buyer's real point — Punial, ~521 km away.
   const far = await requestSwapAs("buyer", {
     dishId: dish.id,
-    type: "CREDITS",
+    type: "DIRECT",
+    offeredDishId: offered.id,
     message: "too far",
     requesterLat: PUNIAL.lat,
     requesterLng: PUNIAL.lng,
@@ -248,7 +253,8 @@ test("long-distance swap is refused: a buyer 500+ km away cannot request the dis
   });
   const near = await requestSwapAs("buyer", {
     dishId: nearDish.id,
-    type: "CREDITS",
+    type: "DIRECT",
+    offeredDishId: offered.id,
     message: "nearby",
     requesterLat: LAHORE_PIN.lat,
     requesterLng: LAHORE_PIN.lng,
@@ -263,6 +269,9 @@ test("long-distance swap is refused in the UI: the dish page stops the request u
     title: `E2E Far Dish UI ${Date.now()}`,
     latitude: LAHORE_PIN.lat,
     longitude: LAHORE_PIN.lng,
+  });
+  const offered = await createDish("buyer", {
+    title: `E2E Far Offer UI ${Date.now()}`,
   });
 
   // The buyer enables the emulated device position (Punial) on the feed,
@@ -280,6 +289,9 @@ test("long-distance swap is refused in the UI: the dish page stops the request u
   await expect(
     page.getByRole("heading", { name: "Request Swap" }),
   ).toBeVisible();
+  await page
+    .getByLabel("Your dish to offer in return")
+    .selectOption(offered.id);
   await page.getByRole("button", { name: "Confirm", exact: true }).click();
   await expectToast(page, "within 25 km");
 
@@ -434,7 +446,7 @@ test("direct swap whose offered dish expired before confirm is refused at confir
 test("navigate ETA is driving, not walking: 521 km must not read ~2087 min", async ({
   browser,
 }) => {
-  const swap = await confirmedCreditsSwapNearDish(
+  const swap = await confirmedDirectSwapNearDish(
     browser,
     `E2E Navigate ETA ${Date.now()}`,
   );
@@ -474,7 +486,7 @@ test("navigate ETA is driving, not walking: 521 km must not read ~2087 min", asy
 test("navigate route is a real road route: the app fetches it from OSRM", async ({
   browser,
 }) => {
-  const swap = await confirmedCreditsSwapNearDish(
+  const swap = await confirmedDirectSwapNearDish(
     browser,
     `E2E Navigate Route ${Date.now()}`,
   );
@@ -496,15 +508,17 @@ test("navigate route is a real road route: the app fetches it from OSRM", async 
   await context.close();
 });
 
-test("pickup credits move exactly once: a second pickup attempt changes nothing", async () => {
+test("pickup moves the offered dish exactly once: a second pickup attempt changes nothing", async () => {
   const title = `E2E Pickup Once ${Date.now()}`;
-  const dish = await createDish("cook", { title, priceCredits: 5 });
-  const buyerBefore = await getMyCredits("buyer");
-  const cookBefore = await getMyCredits("cook");
+  const dish = await createDish("cook", { title });
+  const offered = await createDish("buyer", {
+    title: `E2E Pickup Offer ${Date.now()}`,
+  });
 
   const req = await requestSwapAs("buyer", {
     dishId: dish.id,
-    type: "CREDITS",
+    type: "DIRECT",
+    offeredDishId: offered.id,
     requesterLat: LAHORE_PIN.lat,
     requesterLng: LAHORE_PIN.lng,
   });
@@ -521,21 +535,20 @@ test("pickup credits move exactly once: a second pickup attempt changes nothing"
 
   const firstPickup = await patchSwapAs("cook", swap!.id, "pickup");
   expect(firstPickup.status).toBe(200);
-  expect(await getMyCredits("cook")).toBe(cookBefore + 5);
-  expect(await getMyCredits("buyer")).toBe(buyerBefore - 5);
+  const { body: offeredAfterFirst } = await api<{ status: string }>(
+    "cook",
+    `/api/dishes/${offered.id}`,
+  );
+  expect(offeredAfterFirst.status).toBe("PICKED_UP");
 
-  // Second pickup attempt: refused, balances untouched.
+  // Second pickup attempt: refused, offered dish untouched.
   const secondPickup = await patchSwapAs("cook", swap!.id, "pickup");
   expect(secondPickup.status).toBe(400);
-  expect(await getMyCredits("cook")).toBe(cookBefore + 5);
-  expect(await getMyCredits("buyer")).toBe(buyerBefore - 5);
-
-  const txs = await getCreditTransactions("cook");
-  const earned = txs.filter(
-    (t) => t.type === "EARNED" && t.description.includes(title),
+  const { body: offeredAfterSecond } = await api<{ status: string }>(
+    "cook",
+    `/api/dishes/${offered.id}`,
   );
-  expect(earned).toHaveLength(1);
-  expect(earned[0].amount).toBe(5);
+  expect(offeredAfterSecond.status).toBe("PICKED_UP");
 });
 
 test("share-location button is hidden while the swap is pending, shown once confirmed (PR #46 gate)", async ({
@@ -543,11 +556,14 @@ test("share-location button is hidden while the swap is pending, shown once conf
 }) => {
   const dish = await createDish("cook", {
     title: `E2E Share Gate ${Date.now()}`,
-    priceCredits: 5,
+  });
+  const offered = await createDish("buyer", {
+    title: `E2E Share Offer ${Date.now()}`,
   });
   const req = await requestSwapAs("buyer", {
     dishId: dish.id,
-    type: "CREDITS",
+    type: "DIRECT",
+    offeredDishId: offered.id,
     requesterLat: LAHORE_PIN.lat,
     requesterLng: LAHORE_PIN.lng,
   });
@@ -600,7 +616,7 @@ test("multi-day pickup window shows the end date on the feed card", async ({
 test("track page shows a real apostrophe, never the literal &apos; entity", async ({
   browser,
 }) => {
-  const swap = await confirmedCreditsSwapNearDish(
+  const swap = await confirmedDirectSwapNearDish(
     browser,
     `E2E Track Apostrophe ${Date.now()}`,
   );
@@ -623,11 +639,14 @@ test("track page shows a real apostrophe, never the literal &apos; entity", asyn
 test("swap API never exposes either party's phone number", async () => {
   const dish = await createDish("cook", {
     title: `E2E Phone Privacy ${Date.now()}`,
-    priceCredits: 5,
+  });
+  const offered = await createDish("buyer", {
+    title: `E2E Phone Offer ${Date.now()}`,
   });
   const req = await requestSwapAs("buyer", {
     dishId: dish.id,
-    type: "CREDITS",
+    type: "DIRECT",
+    offeredDishId: offered.id,
     requesterLat: LAHORE_PIN.lat,
     requesterLng: LAHORE_PIN.lng,
   });

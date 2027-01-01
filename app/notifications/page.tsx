@@ -68,7 +68,9 @@ export default function NotificationsPage() {
         break;
       case "CREDITS_PURCHASED":
       case "CREDITS_DONATED":
-        router.push("/credits");
+        // Historical notification types: the credits page is gone (direct
+        // swap + free only), so these land on the profile now.
+        router.push("/profile");
         break;
       default:
         break;

@@ -49,13 +49,6 @@ export async function GET(req: NextRequest) {
       }),
     ]);
 
-    // Credit stats
-    const creditStats = await prisma.creditTransaction.groupBy({
-      by: ["type"],
-      _sum: { amount: true },
-      _count: true,
-    });
-
     return success({
       stats: {
         totalUsers,
@@ -65,7 +58,6 @@ export async function GET(req: NextRequest) {
         completedSwaps,
         successRate: totalSwaps > 0 ? Math.round((completedSwaps / totalSwaps) * 100) : 0,
       },
-      creditStats,
       recentUsers,
       recentDishes,
       topCooks,

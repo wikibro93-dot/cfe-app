@@ -219,7 +219,6 @@ export default function SwapDetailsPage() {
                   <p className="text-sm text-stone-600 mt-1">{swap.offeredDish.description}</p>
                 )}
                 <div className="flex flex-wrap items-center gap-4 mt-2">
-                  <span className="text-xs text-stone-500">{swap.offeredDish.priceCredits} credits</span>
                   <span className="text-xs text-stone-500">{swap.offeredDish.servings} servings</span>
                   <div className="flex items-center gap-1 text-xs text-stone-500">
                     <MapPin size={14} />
@@ -279,10 +278,6 @@ export default function SwapDetailsPage() {
             <div>
               <p className="text-stone-500">Type</p>
               <p className="font-semibold text-stone-800">{swap.type}</p>
-            </div>
-            <div>
-              <p className="text-stone-500">Credits</p>
-              <p className="font-semibold text-stone-800">{swap.creditAmount}</p>
             </div>
             <div>
               <p className="text-stone-500">Created</p>

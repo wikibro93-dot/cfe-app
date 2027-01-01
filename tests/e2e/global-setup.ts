@@ -88,7 +88,7 @@ export default async function globalSetup(): Promise<void> {
       emailVerified: true,
       authProvider: "GOOGLE",
       role: "COOK",
-      credits: 100,
+      credits: 0,
       phone: "+923001111111",
     },
   });
@@ -99,7 +99,7 @@ export default async function globalSetup(): Promise<void> {
       emailVerified: true,
       authProvider: "GOOGLE",
       role: "BUYER",
-      credits: 100,
+      credits: 0,
       phone: "+923002222222",
     },
   });
@@ -110,7 +110,7 @@ export default async function globalSetup(): Promise<void> {
       emailVerified: true,
       authProvider: "GOOGLE",
       role: "BUYER",
-      credits: 100,
+      credits: 0,
       phone: "+923003333333",
     },
   });

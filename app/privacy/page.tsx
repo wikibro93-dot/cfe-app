@@ -31,8 +31,8 @@ export default function PrivacyPage() {
           <Section title="What Community Food Exchange is">
             <p>
               Community Food Exchange (&ldquo;CFE&rdquo;, &ldquo;we&rdquo;) is a community
-              platform where neighbours share homemade dishes and swap them for
-              credits. This policy explains what information we collect, how we
+              platform where neighbours share homemade dishes — swapping one
+              dish for another, or offering dishes for free. This policy explains what information we collect, how we
               use it, and the choices you have.
             </p>
           </Section>
@@ -54,7 +54,7 @@ export default function PrivacyPage() {
               </li>
               <li>
                 <strong>Swaps, messages, and ratings</strong> — including chat messages
-                with other members, swap history, and credit transactions.
+                with other members and swap history.
               </li>
               <li>
                 <strong>Location</strong> — only when you choose to share it, for
@@ -70,7 +70,7 @@ export default function PrivacyPage() {
 
           <Section title="How we use your information">
             <p>We use your information to run the service: to sign you in,
-            show nearby dishes, arrange swaps, keep credits accurate,
+            show nearby dishes, arrange swaps,
             prevent abuse, and keep the platform safe. We do not sell your
             personal information to anyone.</p>
           </Section>

@@ -64,13 +64,13 @@ describe("effectivePriceCredits", () => {
 });
 
 describe("validateDishInput", () => {
-  it("rejects a past window, an inverted window and an over-cap price", () => {
+  // Dishes carry no credit price any more, so this only guards the
+  // pickup window now; the price helpers below still cover legacy data.
+  it("rejects a past window and an inverted window", () => {
     expect(
       validateDishInput({
         pickupFrom: PAST_FROM,
         pickupTo: PAST_TO,
-        priceCredits: 5,
-        isFree: false,
         now: NOW,
       }),
     ).toMatch(/past/i);
@@ -78,38 +78,16 @@ describe("validateDishInput", () => {
       validateDishInput({
         pickupFrom: FUTURE_TO,
         pickupTo: FUTURE_FROM,
-        priceCredits: 5,
-        isFree: false,
         now: NOW,
       }),
     ).toMatch(/after it starts/i);
-    expect(
-      validateDishInput({
-        pickupFrom: FUTURE_FROM,
-        pickupTo: FUTURE_TO,
-        priceCredits: 999999,
-        isFree: false,
-        now: NOW,
-      }),
-    ).toMatch(/more than 100/);
   });
 
-  it("accepts a valid paid dish and a free dish", () => {
+  it("accepts a valid pickup window", () => {
     expect(
       validateDishInput({
         pickupFrom: FUTURE_FROM,
         pickupTo: FUTURE_TO,
-        priceCredits: 5,
-        isFree: false,
-        now: NOW,
-      }),
-    ).toBeNull();
-    expect(
-      validateDishInput({
-        pickupFrom: FUTURE_FROM,
-        pickupTo: FUTURE_TO,
-        priceCredits: 10,
-        isFree: true,
         now: NOW,
       }),
     ).toBeNull();

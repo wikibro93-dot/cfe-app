@@ -193,8 +193,7 @@ describe("POST /api/swaps", () => {
     expect((await readBody(res)).message).toMatch(/not free/);
   });
 
-  it("rejects CREDITS for a free dish", async () => {
-    mockPrisma.dish.findUnique.mockResolvedValue({ ...mockDish, isFree: true, cook: mockCook });
+  it("rejects CREDITS swaps (credit buying is removed)", async () => {
     const res = await createPost(
       makeReq("/api/swaps", {
         method: "POST",
@@ -203,40 +202,8 @@ describe("POST /api/swaps", () => {
       })
     );
     expect(res.status).toBe(400);
-    expect((await readBody(res)).message).toMatch(/free — request it as a FREE swap/);
-  });
-
-  it("rejects CREDITS when the buyer cannot afford the dish", async () => {
-    mockPrisma.user.findUnique.mockImplementation(async () => ({ ...mockUser, credits: 2 }));
-    // (getAuthUser and the in-transaction balance check both read this mock.)
-    const res = await createPost(
-      makeReq("/api/swaps", {
-        method: "POST",
-        body: { dishId: "dish-1", type: "CREDITS" },
-        user: mockUser,
-      })
-    );
-    expect(res.status).toBe(400);
-    expect((await readBody(res)).message).toMatch(/Insufficient credits/);
-  });
-
-  it("creates a CREDITS swap and reserves the dish", async () => {
-    mockPrisma.user.findUnique.mockImplementation(async () => ({ ...mockUser, credits: 25 }));
-    const res = await createPost(
-      makeReq("/api/swaps", {
-        method: "POST",
-        body: { dishId: "dish-1", type: "CREDITS", message: "Hi!" },
-        user: mockUser,
-      })
-    );
-    expect(res.status).toBe(201);
-    const body = await readBody(res);
-    expect(body.type).toBe("CREDITS");
-    expect(body.creditAmount).toBe(10);
-    expect(mockPrisma.$transaction).toHaveBeenCalled();
-    expect(mockPrisma.notification.create).toHaveBeenCalledWith(
-      expect.objectContaining({ data: expect.objectContaining({ type: "SWAP_REQUEST" }) })
-    );
+    expect((await readBody(res)).message).toMatch(/no longer supported/);
+    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
   });
 
   it("creates a FREE swap without touching credits", async () => {
@@ -349,7 +316,7 @@ describe("POST /api/swaps", () => {
       const res = await createPost(
         makeReq("/api/swaps", {
           method: "POST",
-          body: { dishId: "dish-1", type: "CREDITS" },
+          body: { dishId: "dish-1", type: "FREE" },
           user: mockUser,
         })
       );
@@ -368,11 +335,16 @@ describe("POST /api/swaps", () => {
         pickupTo: new Date(Date.now() + 3600_000),
         cook: mockCook,
       });
-      mockPrisma.user.findUnique.mockImplementation(async () => ({ ...mockUser, credits: 25 }));
+      mockPrisma.dish.findUnique.mockResolvedValue({
+        ...mockDish,
+        isFree: true,
+        pickupTo: new Date(Date.now() + 3600_000),
+        cook: mockCook,
+      });
       const res = await createPost(
         makeReq("/api/swaps", {
           method: "POST",
-          body: { dishId: "dish-1", type: "CREDITS", message: "Hi!" },
+          body: { dishId: "dish-1", type: "FREE", message: "Hi!" },
           user: mockUser,
         })
       );

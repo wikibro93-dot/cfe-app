@@ -17,9 +17,6 @@ interface DishCardProps {
     image?: string; images?: string[];
     category: string;
     servings: number;
-    priceCredits: number;
-    priceMoney?: number;
-    currency?: string;
     status: string;
     pickupFrom: string;
     pickupTo: string;
@@ -139,9 +136,9 @@ export function DishCard({ dish }: DishCardProps) {
             <div className="shrink-0 text-right">
               {dish.isFree ? (
                 <span className="text-green-600 font-bold text-sm">Free</span>
-              ) : (
-                <span className="text-green-600 font-bold text-sm">{dish.priceCredits} cr</span>
-              )}
+              ) : dish.isSwappable ? (
+                <span className="text-green-600 font-bold text-sm">Swap 🔄</span>
+              ) : null}
             </div>
           </div>
 

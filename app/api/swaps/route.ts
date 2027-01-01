@@ -8,7 +8,11 @@ import { checkSwapDistance, resolveRequesterPoint } from "@/lib/swap-distance";
 
 // MONEY is deliberately excluded: no payment processing is integrated, so
 // a money swap can never be settled. It is rejected, not silently accepted.
-const ALLOWED_SWAP_TYPES = ["CREDITS", "DIRECT", "FREE"] as const;
+// CREDITS is excluded too (model change, 1 Jan 2027): the app is direct
+// swap + free only. Credit buying let fake dishes wash the 10-credit
+// welcome bonus into one account and spend it on real food, and credits
+// are fungible once washed — so the purchase path is closed, not patched.
+const ALLOWED_SWAP_TYPES = ["DIRECT", "FREE"] as const;
 
 export async function GET(req: NextRequest) {
   try {
@@ -72,6 +76,11 @@ export async function POST(req: NextRequest) {
       return badRequest("Dish ID and swap type are required");
     }
     if (!(ALLOWED_SWAP_TYPES as readonly string[]).includes(type)) {
+      if (type === "CREDITS") {
+        return badRequest(
+          "Credit swaps are no longer supported — request a direct swap or a free dish."
+        );
+      }
       return badRequest(
         "Invalid swap type. MONEY swaps are not supported yet — no payment processing is integrated."
       );
@@ -129,7 +138,9 @@ export async function POST(req: NextRequest) {
     const distanceCheck = checkSwapDistance(requesterPoint, dish.latitude, dish.longitude);
     if (!distanceCheck.allowed) return badRequest(distanceCheck.message);
 
-    let creditAmount = 0;
+    // New swaps never move credits (DIRECT and FREE both move 0); the
+    // field survives only for the historical credit swaps in the DB.
+    const creditAmount = 0;
 
     if (type === "DIRECT" && !dish.isSwappable) {
       return badRequest("This dish is not available for direct swap");
@@ -149,48 +160,18 @@ export async function POST(req: NextRequest) {
     if (type === "FREE" && !dish.isFree) {
       return badRequest("This dish is not free");
     }
-    if (type === "CREDITS") {
-      if (dish.isFree) return badRequest("This dish is free — request it as a FREE swap");
-      creditAmount = dish.priceCredits;
-      if (!Number.isFinite(creditAmount) || creditAmount < 0) {
-        return badRequest("Invalid dish price");
-      }
-    }
+    // No CREDITS branch: credit swaps are rejected above. creditAmount
+    // stays 0 for every new swap; the field survives only for the
+    // historical credit swaps already in the database.
 
-    // One transaction for the whole reservation: re-check the balance
-    // inside the transaction, deduct atomically (conditional updateMany
-    // guard — 0 rows means a concurrent request already spent the
-    // balance), create the swap, and reserve the dish. Any failure rolls
-    // everything back, so credits can never be deducted without a swap.
+    // One transaction for the whole reservation: reserve the dish (and, for
+    // a DIRECT swap, the offered dish too). Any failure rolls everything
+    // back. No credit deduction happens here any more — credit swaps are
+    // rejected above, so creditAmount is always 0 for a new swap.
     const now = new Date();
     let swap;
     try {
       swap = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
-        if (type === "CREDITS" && creditAmount > 0) {
-          const fresh = await tx.user.findUnique({
-            where: { id: user.id },
-            select: { credits: true },
-          });
-          if (!fresh || fresh.credits < creditAmount) {
-            throw new Error("INSUFFICIENT_CREDITS");
-          }
-          const updated = await tx.user.updateMany({
-            where: { id: user.id, credits: { gte: creditAmount } },
-            data: { credits: { decrement: creditAmount } },
-          });
-          if (updated.count !== 1) throw new Error("INSUFFICIENT_CREDITS");
-          await tx.creditTransaction.create({
-            data: {
-              userId: user.id,
-              amount: -creditAmount,
-              type: "SPENT",
-              description: `Reserved swap for: ${dish.title}`,
-              balanceBefore: fresh.credits,
-              balanceAfter: fresh.credits - creditAmount,
-            },
-          });
-        }
-
         // Reserve the dish only if it is still AVAILABLE.
         const reserved = await tx.dish.updateMany({
           where: { id: dishId, status: "AVAILABLE", pickupTo: { gt: now } },
@@ -237,11 +218,6 @@ export async function POST(req: NextRequest) {
         });
       });
     } catch (error) {
-      if (error instanceof Error && error.message === "INSUFFICIENT_CREDITS") {
-        return badRequest(
-          `Insufficient credits. You need ${creditAmount} credits but have ${user.credits}.`
-        );
-      }
       if (error instanceof Error && error.message === "DISH_NOT_AVAILABLE") {
         return badRequest("Dish is not available");
       }

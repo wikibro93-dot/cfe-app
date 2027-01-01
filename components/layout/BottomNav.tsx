@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Home, PlusCircle, ArrowLeftRight, Coins, User } from "lucide-react";
+import { Home, PlusCircle, ArrowLeftRight, User } from "lucide-react";
 import { useAppStore } from "@/store/appStore";
 import { clsx } from "clsx";
 
@@ -10,7 +10,6 @@ const navItems = [
   { href: "/feed", icon: Home, label: "Feed" },
   { href: "/swaps", icon: ArrowLeftRight, label: "Swaps" },
   { href: "/post", icon: PlusCircle, label: "Post", special: true },
-  { href: "/credits", icon: Coins, label: "Credits" },
   { href: "/profile", icon: User, label: "Profile" },
 ];
 

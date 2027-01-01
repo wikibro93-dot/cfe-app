@@ -89,7 +89,7 @@ describe("POST /api/auth/social", () => {
     expect(updateData.authProvider).toBe("GOOGLE");
   });
 
-  it("creates a new user with the welcome bonus", async () => {
+  it("creates a new user with no welcome bonus", async () => {
     mockPrisma.user.findUnique
       .mockResolvedValueOnce(null) // no UID match
       .mockResolvedValueOnce(null); // no email match
@@ -99,13 +99,12 @@ describe("POST /api/auth/social", () => {
     expect(res.status).toBe(200);
     const body = await readBody(res);
     expect(body.isNewUser).toBe(true);
-    expect(body.user.credits).toBe(10);
+    expect(body.user.credits).toBe(0);
     expect(mockPrisma.$transaction).toHaveBeenCalled();
-    expect(mockPrisma.creditTransaction.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({ amount: 10, type: "BONUS" }),
-      })
-    );
+    // No welcome bonus any more: no BONUS ledger entry is created.
+    expect(mockPrisma.creditTransaction.create).not.toHaveBeenCalled();
+    const createData = (mockPrisma.user.create as jest.Mock).mock.calls[0][0].data;
+    expect(createData.credits).toBe(0);
   });
 
   it("creates a user with no email when the token has none", async () => {
@@ -125,7 +124,7 @@ describe("POST /api/auth/social", () => {
       emailVerified: false,
       firebaseUid: "firebase-uid-1",
       authProvider: "FACEBOOK",
-      credits: 10,
+      credits: 0,
     });
     const res = await social(
       makeReq("/api/auth/social", { method: "POST", body: { idToken: "tok" } })
@@ -135,13 +134,9 @@ describe("POST /api/auth/social", () => {
     expect(body.isNewUser).toBe(true);
     expect(body.user.email).toBeNull();
     expect(body.user.emailVerified).toBe(false);
-    expect(body.user.credits).toBe(10);
+    expect(body.user.credits).toBe(0);
     expect(mockPrisma.$transaction).toHaveBeenCalled();
-    expect(mockPrisma.creditTransaction.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({ amount: 10, type: "BONUS" }),
-      })
-    );
+    expect(mockPrisma.creditTransaction.create).not.toHaveBeenCalled();
     const createData = (mockPrisma.user.create as jest.Mock).mock.calls[0][0].data;
     expect(createData.email).toBeNull();
     expect(createData.emailVerified).toBe(false);

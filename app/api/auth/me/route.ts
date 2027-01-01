@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { getAuthUser, unauthorized, success, serverError, badRequest } from "@/lib/middleware";
+import { getAuthUser, unauthorized, success, serverError, badRequest, conflict } from "@/lib/middleware";
 import { prisma } from "@/lib/db";
 import { getCookRatingStats } from "@/lib/ratings";
 
@@ -111,6 +111,21 @@ export async function PUT(req: NextRequest) {
       nextEmail = null;
     }
 
+    // Same rule as email above: a WhatsApp number already on another
+    // account is refused with a specific message, so the profile form can
+    // tell the user what happened instead of a generic server error.
+    // (phone is @unique in the schema, so without this check the update
+    // throws P2002 and the catch below returns a 500.)
+    if (phone !== undefined && phone !== null && phone !== "") {
+      const candidate = phone.trim();
+      if (candidate !== user.phone) {
+        const owner = await prisma.user.findUnique({ where: { phone: candidate } });
+        if (owner && owner.id !== user.id) {
+          return conflict("This WhatsApp number is already added on another account");
+        }
+      }
+    }
+
     const updated = await prisma.user.update({
       where: { id: user.id },
       data: {
@@ -131,6 +146,16 @@ export async function PUT(req: NextRequest) {
     return success({ message: "Profile updated", user: updated });
   } catch (error) {
     console.error("Update profile error:", error);
+    // Race safety: the number was taken between the check above and the
+    // update (or a legacy duplicate exists). Same message as the check.
+    const target =
+      (error as { code?: string; meta?: { target?: string[] } })?.meta?.target ?? [];
+    if (
+      (error as { code?: string })?.code === "P2002" &&
+      target.includes("phone")
+    ) {
+      return conflict("This WhatsApp number is already added on another account");
+    }
     return serverError();
   }
 }

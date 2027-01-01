@@ -31,8 +31,9 @@ export default function TermsPage() {
           <Section title="What the service is">
             <p>
               Community Food Exchange (&ldquo;CFE&rdquo;, &ldquo;we&rdquo;) is a community
-              platform where neighbours share homemade dishes and swap them for
-              credits. CFE is a platform that connects members — it does not
+              platform where neighbours share homemade dishes — swapping one
+              dish for another, or offering dishes for free. CFE is a platform
+              that connects members — it does not
               cook, sell, or deliver food itself. By creating an account or
               using the service, you agree to these terms.
             </p>
@@ -60,14 +61,12 @@ export default function TermsPage() {
             </p>
           </Section>
 
-          <Section title="Swaps and credits">
+          <Section title="Swaps">
             <p>
-              A swap is an agreement between the members involved. Credits are
-              a community measure inside CFE, not money: they cannot be
-              exchanged for cash, transferred outside CFE, or refunded. New
-              members start with 10 credits. Paid credit top-ups are not
-              currently offered. Meet in a safe, public place for pickups, and
-              only confirm a swap once you have received the dish.
+              A swap is an agreement between the members involved. Dishes are
+              swapped dish for dish, or offered for free — there is no credit
+              or money payment inside CFE. Meet in a safe, public place for
+              pickups, and only confirm a swap once you have received the dish.
             </p>
           </Section>
 
@@ -85,7 +84,7 @@ export default function TermsPage() {
             <ul className="list-disc pl-5 space-y-1">
               <li>Fake listings, scams, or misrepresenting a dish.</li>
               <li>Harassing, threatening, or misleading other members.</li>
-              <li>Reselling dishes or credits for money outside CFE.</li>
+              <li>Reselling dishes for money outside CFE.</li>
               <li>Spam, scraping, automated access, or trying to break the service.</li>
               <li>Using CFE for anything unlawful.</li>
             </ul>

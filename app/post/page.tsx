@@ -41,8 +41,6 @@ export default function PostPage() {
     description: "",
     category: "MAIN_COURSE",
     servings: "2",
-    priceCredits: "5",
-    priceMoney: "",
     pickupFrom: "",
     pickupTo: "",
     address: "",
@@ -87,7 +85,12 @@ export default function PostPage() {
 
   const handleSubmit = async () => {
     if (!form.title.trim()) return toast.error("Add a dish title");
-    if (!form.pickupFrom || !form.pickupTo) return toast.error("Set pickup time"); const dishError = validateDishInput({ pickupFrom: form.pickupFrom, pickupTo: form.pickupTo, priceCredits: form.isFree ? undefined : Number(form.priceCredits), isFree: form.isFree }); if (dishError) return toast.error(dishError);
+    if (!form.pickupFrom || !form.pickupTo) return toast.error("Set pickup time"); const dishError = validateDishInput({ pickupFrom: form.pickupFrom, pickupTo: form.pickupTo }); if (dishError) return toast.error(dishError);
+    // With no credit buying, a dish that is neither free nor swappable
+    // could never be requested.
+    if (!form.isFree && !form.isSwappable) {
+      return toast.error("Offer the dish for free or allow swaps");
+    }
     const hasValidLocation =
       location &&
       Number.isFinite(location.lat) &&
@@ -209,8 +212,8 @@ export default function PostPage() {
           </div>
         </div>
 
-        {/* Servings + Price */}
-        <div className="grid grid-cols-2 gap-3">
+        {/* Servings */}
+        <div>
           <Input
             label="Servings *"
             type="number"
@@ -218,15 +221,6 @@ export default function PostPage() {
             placeholder="2"
             value={form.servings}
             onChange={(e) => setForm((f) => ({ ...f, servings: e.target.value }))}
-          />
-          <Input
-            label="Credits"
-            type="number"
-            min="0"
-            placeholder="5"
-            value={form.priceCredits}
-            onChange={(e) => setForm((f) => ({ ...f, priceCredits: e.target.value }))}
-            disabled={form.isFree}
           />
         </div>
 
@@ -278,7 +272,7 @@ export default function PostPage() {
         <div className="bg-white rounded-2xl border border-stone-100 divide-y divide-stone-100">
           {[
             { key: "isSwappable", label: "Allow dish swaps", emoji: "🔄", desc: "Others can offer a swap" },
-            { key: "isFree", label: "Offer for free", emoji: "💚", desc: "No credits needed" },
+            { key: "isFree", label: "Offer for free", emoji: "💚", desc: "Anyone can claim it" },
           ].map(({ key, label, emoji, desc }) => (
             <div key={key} className="flex items-center justify-between p-4">
               <div>

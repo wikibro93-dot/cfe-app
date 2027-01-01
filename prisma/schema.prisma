@@ -31,7 +31,7 @@ model User {
   avatar          String?
   bio             String?
   role            Role     @default(COOK)
-  credits         Float    @default(10)
+  credits         Float    @default(0) // No welcome bonus (model change, 1 Jan 2027): new accounts start at 0. Production DB default still needs the matching ALTER (see PR body).
   latitude        Float?
   longitude       Float?
   city            String?

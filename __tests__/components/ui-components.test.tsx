@@ -246,9 +246,12 @@ describe("BottomNav", () => {
 
   it("renders all nav items and marks the active one", () => {
     render(<BottomNav />);
-    for (const label of ["Feed", "Swaps", "Credits", "Profile"]) {
+    for (const label of ["Feed", "Swaps", "Profile"]) {
       expect(screen.getByText(label)).toBeInTheDocument();
     }
+    // The Post item is icon-only (special, raised button) — check its link.
+    const postLink = document.querySelector('a[href="/post"]');
+    expect(postLink).toBeInTheDocument();
     const feedLink = screen.getByText("Feed").closest("a");
     expect(feedLink).toHaveAttribute("href", "/feed");
     expect(feedLink?.className).toContain("text-green-600");
@@ -308,8 +311,6 @@ describe("Header", () => {
 const baseFilters: SearchFilters = {
   search: "",
   category: "ALL",
-  minCredits: "",
-  maxCredits: "",
   isFree: false,
   isSwappable: false,
   sortBy: "recent",
@@ -372,8 +373,8 @@ describe("AdvancedSearch", () => {
     const onChange = jest.fn();
     render(<AdvancedSearch filters={baseFilters} onChange={onChange} />);
     fireEvent.click(screen.getByText("Filters"));
-    fireEvent.click(screen.getByText("Credits: Low → High"));
-    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ sortBy: "credits_asc" }));
+    fireEvent.click(screen.getByText("Nearest First"));
+    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ sortBy: "distance" }));
   });
 
   it("toggles the free-dishes filter", () => {

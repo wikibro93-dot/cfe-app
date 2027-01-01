@@ -24,7 +24,6 @@ interface MapMarker {
   category: string;
   status: string;
   cookName: string;
-  priceCredits: number;
   isFree: boolean;
   image?: string;
 }
@@ -255,7 +254,7 @@ export function DishMap({
     markersRef.current = markers.map((m) => {
       const borderColor = STATUS_BORDER[m.status] ?? "#78716c";
       const emoji = CATEGORY_EMOJI[m.category] ?? "🍽️";
-      const price = m.isFree ? "Free" : `${m.priceCredits}cr`;
+      const price = m.isFree ? "Free" : "Swap";
 
       const icon = L.divIcon({
         html: `
@@ -299,7 +298,7 @@ export function DishMap({
                 border-radius: 99px;
               ">${m.status.replace("_", " ")}</span>
               <span style="font-size: 12px; font-weight: 700; color: #16a34a;">
-                ${m.isFree ? "💚 Free" : `${m.priceCredits} credits`}
+                ${m.isFree ? "💚 Free" : "🔄 Swap"}
               </span>
             </div>
             <button 

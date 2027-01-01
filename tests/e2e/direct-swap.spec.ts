@@ -96,7 +96,7 @@ test("direct swap with a dish to offer requests with the offered dish attached",
   await context.close();
 
   // The cook opens the swap detail page before confirming: the offered
-  // dish must be visible (title, credits, servings, pickup window) so
+  // dish must be visible (title, servings, pickup window) so
   // the cook can see what they receive. Until the stale-offer round the
   // swap UI never showed the offer at all.
   const cookContext = await authedContext(browser, "cook");

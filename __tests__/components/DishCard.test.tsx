@@ -10,9 +10,6 @@ const mockDish = {
   image: undefined,
   category: "MAIN_COURSE",
   servings: 4,
-  priceCredits: 8,
-  priceMoney: undefined,
-  currency: undefined,
   status: "AVAILABLE",
   pickupFrom: new Date(Date.now() + 3600000).toISOString(),
   pickupTo: new Date(Date.now() + 7200000).toISOString(),
@@ -44,9 +41,14 @@ describe("DishCard", () => {
     expect(screen.getByText("Mum's Biryani")).toBeInTheDocument();
   });
 
-  it("shows credit price", () => {
+  it("shows Swap badge for a swappable dish", () => {
     render(<DishCard dish={mockDish} />, { wrapper });
-    expect(screen.getByText(/8 cr/)).toBeInTheDocument();
+    expect(screen.getByText("Swap 🔄")).toBeInTheDocument();
+  });
+
+  it("shows Free badge for a free dish", () => {
+    render(<DishCard dish={{ ...mockDish, isFree: true, isSwappable: false }} />, { wrapper });
+    expect(screen.getByText("Free")).toBeInTheDocument();
   });
 
   it("shows cook name", () => {

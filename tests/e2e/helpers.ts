@@ -40,7 +40,6 @@ export interface DishApi {
   id: string;
   title: string;
   status: string;
-  priceCredits: number;
   latitude: number;
   longitude: number;
   city: string;
@@ -63,12 +62,6 @@ export interface SwapApi {
   type: string;
   status: string;
   creditAmount: number;
-}
-
-export interface CreditTxApi {
-  amount: number;
-  type: string;
-  description: string;
 }
 
 /**
@@ -361,7 +354,6 @@ export async function uploadTestImage(): Promise<string> {
 
 export interface DishInput {
   title?: string;
-  priceCredits?: number;
   latitude?: number;
   longitude?: number;
   image?: string | null;
@@ -389,7 +381,6 @@ export async function createDishAs(
       category: "MAIN_COURSE",
       servings: 2,
       quantity: "2",
-      priceCredits: input.priceCredits ?? 5,
       pickupFrom: from.toISOString(),
       pickupTo: to.toISOString(),
       latitude: input.latitude ?? GULBERG_PIN.lat,
@@ -411,26 +402,6 @@ export async function createDishAs(
     );
   }
   return body;
-}
-
-export async function getMyCredits(userKey: UserKey): Promise<number> {
-  const { status, body } = await api<{ credits: number }>(
-    userKey,
-    "/api/auth/me",
-  );
-  if (status !== 200) throw new Error(`GET /api/auth/me failed: ${status}`);
-  return body.credits;
-}
-
-export async function getCreditTransactions(
-  userKey: UserKey,
-): Promise<CreditTxApi[]> {
-  const { status, body } = await api<{
-    balance: number;
-    transactions: CreditTxApi[];
-  }>(userKey, "/api/credits");
-  if (status !== 200) throw new Error(`GET /api/credits failed: ${status}`);
-  return body.transactions;
 }
 
 export async function myDishCount(userKey: UserKey): Promise<number> {

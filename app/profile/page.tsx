@@ -25,13 +25,13 @@ const BADGE_EMOJI: Record<string, string> = {
 };
 
 export default function ProfilePage() {
-  const { user, setUser, logout, setLanguage, setCurrency, language, currency, updateCredits } = useAppStore();
+  const { user, setUser, logout, setLanguage, setCurrency, language, currency } = useAppStore();
   const router = useRouter();
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState({ name: user?.name || "", email: user?.email || "", bio: user?.bio || "", phone: user?.phone || "" });
   const [saving, setSaving] = useState(false);
 
-  // Fetch current user data to get updated credits
+  // Fetch current user data (ratings, country) on mount.
   const { data: currentUser } = useQuery({
     queryKey: ["currentUser"],
     queryFn: async () => {
@@ -40,16 +40,7 @@ export default function ProfilePage() {
       return res.json();
     },
     enabled: !!user,
-    refetchInterval: 30000, // Refetch every 30 seconds to get updated credits
   });
-
-  // Update credits in store when currentUser data changes
-  // (/api/auth/me returns the user fields at the top level, not nested.)
-  useEffect(() => {
-    if (currentUser?.credits !== undefined) {
-      updateCredits(currentUser.credits);
-    }
-  }, [currentUser, updateCredits]);
 
   // Keep the edit form in sync with the signed-in user (the form is
   // initialised once, before the user has loaded).
@@ -177,11 +168,10 @@ const handleSave = async () => {
             )}
           </p>
         )}
-        <div className="grid grid-cols-3 gap-4 mt-4 pt-4 border-t border-stone-50">
+        <div className="grid grid-cols-2 gap-4 mt-4 pt-4 border-t border-stone-50">
             {[
               { label: "Dishes", value: user.totalDishes },
               { label: "Swaps", value: user.totalSwaps },
-              { label: "Credits", value: Math.round(user.credits) },
             ].map(({ label, value }) => (
               <div key={label}>
                 <p className="font-bold text-xl text-stone-900">{value}</p>
@@ -280,7 +270,7 @@ const handleSave = async () => {
                     )}
                     <div className="flex-1 min-w-0">
                       <p className="text-sm font-bold text-stone-800 truncate">{dish.title}</p>
-                      <p className="text-xs text-stone-400">{dish.status?.replace("_", " ")} • {dish.isFree ? "Free" : `${dish.priceCredits} credits`}</p>
+                      <p className="text-xs text-stone-400">{dish.status?.replace("_", " ")} • {dish.isFree ? "Free" : "Swap"}</p>
                     </div>
                   </div>
                 </Link>

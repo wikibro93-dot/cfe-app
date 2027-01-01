@@ -184,7 +184,7 @@ export default function LoginPage() {
         <div className="flex justify-around text-center max-w-sm mx-auto">
           {[
             { emoji: "🔄", text: "Swap Dishes" },
-            { emoji: "⭐", text: "Earn Credits" },
+            { emoji: "💚", text: "Free Food" },
             { emoji: "🌍", text: "Global Ready" },
           ].map(({ emoji, text }) => (
             <div key={text} className="flex flex-col items-center gap-1">

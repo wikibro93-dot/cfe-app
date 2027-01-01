@@ -8,7 +8,6 @@ jest.mock("@/lib/db", () => {
   return { prisma: mockPrisma };
 });
 
-import { GET as creditsGet, POST as creditsPost } from "@/app/api/credits/route";
 import { GET as statsGet } from "@/app/api/admin/stats/route";
 import { GET as adminUsersGet, PATCH as adminUsersPatch } from "@/app/api/admin/users/route";
 import { GET as chatGet, POST as chatPost } from "@/app/api/chat/[swapId]/route";
@@ -20,153 +19,12 @@ import {
 
 const moderator = { ...mockUser, id: "mod-1", role: "MODERATOR", name: "Mod" };
 
-describe("GET /api/credits", () => {
-  beforeEach(() => {
-    resetMockPrisma();
-    mockPrisma.creditTransaction.findMany.mockResolvedValue([
-      { id: "tx-1", amount: 10, type: "BONUS", description: "Welcome bonus!" },
-    ]);
-    mockPrisma.creditTransaction.count.mockResolvedValue(1);
-  });
-
-  it("returns 401 without auth", async () => {
-    const res = await creditsGet(makeReq("/api/credits"));
-    expect(res.status).toBe(401);
-  });
-
-  it("returns the balance, transactions and pagination", async () => {
-    const res = await creditsGet(makeReq("/api/credits?page=2", { user: mockUser }));
-    expect(res.status).toBe(200);
-    const body = await readBody(res);
-    expect(body.balance).toBe(25);
-    expect(body.transactions).toHaveLength(1);
-    expect(body.pagination).toEqual({ page: 2, limit: 20, total: 1 });
-    expect(mockPrisma.creditTransaction.findMany.mock.calls[0][0].skip).toBe(20);
-  });
-
-  it("returns 500 when the database fails", async () => {
-    mockPrisma.creditTransaction.findMany.mockRejectedValue(new Error("db down"));
-    const res = await creditsGet(makeReq("/api/credits", { user: mockUser }));
-    expect(res.status).toBe(500);
-  });
-});
-
-describe("POST /api/credits", () => {
-  beforeEach(() => resetMockPrisma());
-
-  it("returns 401 without auth", async () => {
-    const res = await creditsPost(
-      makeReq("/api/credits", { method: "POST", body: { type: "DONATE", amount: 5 } })
-    );
-    expect(res.status).toBe(401);
-  });
-
-  it("refuses PURCHASE with 503 (no Stripe integration)", async () => {
-    const res = await creditsPost(
-      makeReq("/api/credits", { method: "POST", body: { type: "PURCHASE", amount: 100 }, user: mockUser })
-    );
-    expect(res.status).toBe(503);
-    expect((await readBody(res)).message).toMatch(/not available yet/);
-  });
-
-  it("rejects an invalid donation amount", async () => {
-    for (const amount of [0, -5, "abc", undefined]) {
-      const res = await creditsPost(
-        makeReq("/api/credits", { method: "POST", body: { type: "DONATE", amount }, user: mockUser })
-      );
-      expect(res.status).toBe(400);
-    }
-  });
-
-  it("rejects a donation the user cannot afford", async () => {
-    mockPrisma.user.findUnique.mockImplementation(async () => ({ ...mockUser, credits: 5 }));
-    const res = await creditsPost(
-      makeReq("/api/credits", { method: "POST", body: { type: "DONATE", amount: 10 }, user: mockUser })
-    );
-    expect(res.status).toBe(400);
-    expect((await readBody(res)).message).toBe("Insufficient credits");
-  });
-
-  it("rejects a donation lost to a concurrent spend", async () => {
-    mockPrisma.user.findUnique.mockImplementation(async () => ({ ...mockUser, credits: 100 }));
-    mockPrisma.user.updateMany.mockResolvedValue({ count: 0 });
-    const res = await creditsPost(
-      makeReq("/api/credits", { method: "POST", body: { type: "DONATE", amount: 10 }, user: mockUser })
-    );
-    expect(res.status).toBe(400);
-    expect((await readBody(res)).message).toBe("Insufficient credits");
-  });
-
-  it("donates and thanks the donor", async () => {
-    mockPrisma.user.findUnique.mockImplementation(async () => ({ ...mockUser, credits: 25, badges: [] }));
-    const res = await creditsPost(
-      makeReq("/api/credits", { method: "POST", body: { type: "DONATE", amount: 10 }, user: mockUser })
-    );
-    expect(res.status).toBe(200);
-    expect((await readBody(res)).message).toMatch(/Thank you/);
-    expect(mockPrisma.creditTransaction.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({ type: "DONATED", amount: -10, balanceBefore: 25, balanceAfter: 15 }),
-      })
-    );
-    expect(mockPrisma.notification.create).toHaveBeenCalledWith(
-      expect.objectContaining({ data: expect.objectContaining({ type: "CREDITS_DONATED" }) })
-    );
-    // Balance below 50: no donor badge.
-    expect(mockPrisma.user.update).not.toHaveBeenCalled();
-  });
-
-  it("awards the top_donor badge for a 50+ balance", async () => {
-    mockPrisma.user.findUnique.mockImplementation(async () => ({ ...mockUser, credits: 60, badges: [] }));
-    const res = await creditsPost(
-      makeReq("/api/credits", { method: "POST", body: { type: "DONATE", amount: 10 }, user: mockUser })
-    );
-    expect(res.status).toBe(200);
-    expect(mockPrisma.user.update).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { id: "user-1" },
-        data: { badges: { push: "top_donor" } },
-      })
-    );
-  });
-
-  it("does not re-award the badge to an existing top donor", async () => {
-    mockPrisma.user.findUnique.mockImplementation(async () => ({
-      ...mockUser,
-      credits: 60,
-      badges: ["top_donor"],
-    }));
-    const res = await creditsPost(
-      makeReq("/api/credits", { method: "POST", body: { type: "DONATE", amount: 10 }, user: mockUser })
-    );
-    expect(res.status).toBe(200);
-    expect(mockPrisma.user.update).not.toHaveBeenCalled();
-  });
-
-  it("rejects an unknown credit type", async () => {
-    const res = await creditsPost(
-      makeReq("/api/credits", { method: "POST", body: { type: "STEAL", amount: 5 }, user: mockUser })
-    );
-    expect(res.status).toBe(400);
-    expect((await readBody(res)).message).toBe("Invalid credit type");
-  });
-
-  it("returns 500 when the database fails", async () => {
-    mockPrisma.creditTransaction.findMany.mockRejectedValue(new Error("db down"));
-    const res = await creditsGet(makeReq("/api/credits", { user: mockUser }));
-    expect(res.status).toBe(500);
-  });
-});
-
 describe("GET /api/admin/stats", () => {
   beforeEach(() => {
     resetMockPrisma();
     mockPrisma.user.count.mockResolvedValue(4);
     mockPrisma.dish.count.mockResolvedValue(10);
     mockPrisma.swap.count.mockResolvedValue(4);
-    mockPrisma.creditTransaction.groupBy.mockResolvedValue([
-      { type: "BONUS", _sum: { amount: 40 }, _count: 4 },
-    ]);
   });
 
   it("returns 401 without auth", async () => {
@@ -193,7 +51,6 @@ describe("GET /api/admin/stats", () => {
     expect(body.stats.totalDishes).toBe(10);
     expect(body.stats.successRate).toBe(50);
     expect(body.stats.activeDishes).toBe(6);
-    expect(body.creditStats).toHaveLength(1);
   });
 
   it("reports a 0% success rate with no swaps", async () => {
@@ -329,20 +186,12 @@ describe("PATCH /api/admin/users", () => {
     );
   });
 
-  it("rejects a non-numeric credit amount", async () => {
-    const res = await patch({ userId: "user-2", action: "addCredits", value: "lots" });
-    expect(res.status).toBe(400);
-  });
-
-  it("grants credits with a ledger entry", async () => {
+  it("rejects the removed addCredits action", async () => {
+    // Admin credit grants are gone with credit buying: there is no
+    // currency left to mint.
     const res = await patch({ userId: "user-2", action: "addCredits", value: "15" });
-    expect(res.status).toBe(200);
-    expect(mockPrisma.$transaction).toHaveBeenCalled();
-    expect(mockPrisma.creditTransaction.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({ type: "BONUS", amount: 15, balanceBefore: 10, balanceAfter: 25 }),
-      })
-    );
+    expect(res.status).toBe(400);
+    expect((await readBody(res)).message).toBe("Invalid action");
   });
 
   it("rejects an unknown action", async () => {

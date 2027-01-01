@@ -4,7 +4,6 @@ import {
   authedContext,
   expectToast,
   futureWindow,
-  getMyCredits,
   inputByLabel,
   myDishCount,
   pastWindow,
@@ -85,35 +84,6 @@ test("inverted pickup window is rejected and nothing is posted", async ({
   await context.close();
 });
 
-test("price over the 100-credit cap is rejected and nothing is posted", async ({
-  browser,
-}) => {
-  const before = await myDishCount("cook");
-  const { context, page } = await openPost(browser);
-  await fillTitleAndWindow(page, "E2E Price Too High");
-  await inputByLabel(page, "Credits").fill("999999");
-  await submitPost(page);
-  await expectToast(page, "Price cannot be more than 100 credits.");
-  await expect(page).toHaveURL(/\/post/);
-  expect(await myDishCount("cook")).toBe(before);
-  await context.close();
-});
-
-test("negative price is rejected and nothing is posted", async ({ browser }) => {
-  const before = await myDishCount("cook");
-  const { context, page } = await openPost(browser);
-  await fillTitleAndWindow(page, "E2E Negative Price");
-  await inputByLabel(page, "Credits").fill("-5");
-  await submitPost(page);
-  await expectToast(
-    page,
-    "Price must be more than 0 credits for a paid dish (or mark the dish free).",
-  );
-  await expect(page).toHaveURL(/\/post/);
-  expect(await myDishCount("cook")).toBe(before);
-  await context.close();
-});
-
 test("no location is rejected and nothing is posted", async ({ browser }) => {
   const before = await myDishCount("cook");
   // No geolocation override in this context: no device location, no pin.
@@ -123,21 +93,6 @@ test("no location is rejected and nothing is posted", async ({ browser }) => {
   await expectToast(page, "Set your location");
   await expect(page).toHaveURL(/\/post/);
   expect(await myDishCount("cook")).toBe(before);
-  await context.close();
-});
-
-test("donating more credits than the balance is rejected", async ({
-  browser,
-}) => {
-  const balance = await getMyCredits("cook");
-  const context = await authedContext(browser, "cook");
-  const page = await context.newPage();
-  await page.goto("/credits");
-  await page.getByRole("button", { name: "Donate", exact: true }).click();
-  await page.getByPlaceholder("Enter amount").fill(String(balance + 50));
-  await page.getByRole("button", { name: "Donate Credits" }).click();
-  await expectToast(page, "Insufficient credits");
-  expect(await getMyCredits("cook")).toBe(balance);
   await context.close();
 });
 

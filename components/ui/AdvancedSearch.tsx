@@ -8,19 +8,15 @@ import { Button } from "@/components/ui/Button";
 export interface SearchFilters {
   search: string;
   category: string;
-  minCredits: string;
-  maxCredits: string;
   isFree: boolean;
   isSwappable: boolean;
-  sortBy: "recent" | "credits_asc" | "credits_desc" | "distance";
+  sortBy: "recent" | "distance";
   radius: number;
 }
 
 const DEFAULT_FILTERS: SearchFilters = {
   search: "",
   category: "ALL",
-  minCredits: "",
-  maxCredits: "",
   isFree: false,
   isSwappable: false,
   sortBy: "recent",
@@ -43,8 +39,6 @@ const CATEGORIES = [
 const SORT_OPTIONS = [
   { value: "recent",       label: "Most Recent" },
   { value: "distance",     label: "Nearest First" },
-  { value: "credits_asc",  label: "Credits: Low → High" },
-  { value: "credits_desc", label: "Credits: High → Low" },
 ];
 
 interface AdvancedSearchProps {
@@ -68,8 +62,6 @@ export function AdvancedSearch({ filters, onChange, resultCount, radiusDisabled 
     filters.category !== "ALL",
     filters.isFree,
     filters.isSwappable,
-    !!filters.minCredits,
-    !!filters.maxCredits,
     filters.sortBy !== "recent",
     filters.radius !== 5,
   ].filter(Boolean).length;
@@ -192,28 +184,6 @@ export function AdvancedSearch({ filters, onChange, resultCount, radiusDisabled 
             {radiusDisabled && (
               <p className="text-[11px] text-stone-400 mt-1">Enable location to filter by distance.</p>
             )}
-          </div>
-
-          {/* Price range */}
-          <div>
-            <label className="text-xs font-bold text-stone-500 dark:text-stone-400 uppercase tracking-wide mb-2 block">
-              Credit Range
-            </label>
-            <div className="flex gap-2 items-center">
-              <input
-                type="number" min={0} placeholder="Min"
-                value={filters.minCredits}
-                onChange={(e) => update({ minCredits: e.target.value })}
-                className="flex-1 rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-800 px-3 py-2 text-sm font-medium dark:text-stone-100 focus:outline-none focus:ring-2 focus:ring-green-500"
-              />
-              <span className="text-stone-400 text-sm">—</span>
-              <input
-                type="number" min={0} placeholder="Max"
-                value={filters.maxCredits}
-                onChange={(e) => update({ maxCredits: e.target.value })}
-                className="flex-1 rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-800 px-3 py-2 text-sm font-medium dark:text-stone-100 focus:outline-none focus:ring-2 focus:ring-green-500"
-              />
-            </div>
           </div>
 
           {/* Toggles */}

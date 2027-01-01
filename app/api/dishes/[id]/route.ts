@@ -3,7 +3,7 @@ import { prisma } from "@/lib/db";
 import { getCookRatingStats } from "@/lib/ratings";
 import { getAuthUser, unauthorized, notFound, success, serverError, badRequest, forbidden } from "@/lib/middleware";
 import { rateLimit } from "@/lib/ratelimit";
-import { canRevealExactAddress, toPublicDish } from "@/lib/public-feed"; import { effectivePriceCredits, validateDishInput } from "@/lib/dish-validation";
+import { canRevealExactAddress, toPublicDish } from "@/lib/public-feed"; import { validateDishInput } from "@/lib/dish-validation";
 import { distanceFromViewer, resolveDishPlace, resolveServerViewerPoint } from "@/lib/geo";
 import { parsePickupInstant } from "@/lib/pickup-time";
 import { normalizeDishImages, validateDishImages } from "@/lib/dish-images";
@@ -115,10 +115,6 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     if (body.status !== undefined && !DISH_STATUSES.includes(body.status)) {
       return badRequest("Invalid status");
     }
-    if (body.priceCredits !== undefined) {
-      const p = parseFloat(body.priceCredits);
-      if (!Number.isFinite(p) || p < 0) return badRequest("Invalid credit price");
-    }
     if (body.image !== undefined && body.image !== null && body.image !== "" && !(typeof body.image === "string" && body.image.startsWith("https://res.cloudinary.com/"))) {
       return badRequest("Dish image must be a Cloudinary upload URL");
     }
@@ -132,7 +128,12 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       return badRequest("Invalid ingredients");
     }
 
-    const mergedIsFree = body.isFree !== undefined ? body.isFree : dish.isFree; const mergedPrice = body.priceCredits !== undefined ? parseFloat(body.priceCredits) : dish.priceCredits; const mergedFrom = body.pickupFrom !== undefined ? new Date(body.pickupFrom) : dish.pickupFrom; const mergedTo = body.pickupTo !== undefined ? new Date(body.pickupTo) : dish.pickupTo; const dishError = validateDishInput({ pickupFrom: mergedFrom, pickupTo: mergedTo, priceCredits: mergedPrice, isFree: mergedIsFree }); if (dishError) return badRequest(dishError);
+    const mergedIsFree = body.isFree !== undefined ? body.isFree : dish.isFree; const mergedIsSwappable = body.isSwappable !== undefined ? body.isSwappable : dish.isSwappable; const mergedFrom = body.pickupFrom !== undefined ? new Date(body.pickupFrom) : dish.pickupFrom; const mergedTo = body.pickupTo !== undefined ? new Date(body.pickupTo) : dish.pickupTo; const dishError = validateDishInput({ pickupFrom: mergedFrom, pickupTo: mergedTo }); if (dishError) return badRequest(dishError);
+    // Model change, 1 Jan 2027: with no credit buying, a dish that is
+    // neither free nor swappable could never be requested.
+    if (mergedIsFree !== true && mergedIsSwappable === false) {
+      return badRequest("Offer the dish for free or allow swaps");
+    }
     const images = Array.isArray(body.images) ? normalizeDishImages(body.images, body.image ?? dish.image) : body.image !== undefined ? normalizeDishImages([], body.image) : undefined;
     const imagesError = validateDishImages(body.images);
     if (imagesError) return badRequest(imagesError);
@@ -161,7 +162,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
         ...(body.pickupFrom && { pickupFrom: parsePickupInstant(body.pickupFrom) }),
         ...(body.pickupTo && { pickupTo: parsePickupInstant(body.pickupTo) }),
         ...(body.address !== undefined && { address: body.address }),
-        ...((body.priceCredits !== undefined || body.isFree !== undefined) && { priceCredits: effectivePriceCredits(body.priceCredits !== undefined ? parseFloat(body.priceCredits) : dish.priceCredits, mergedIsFree) }),
+        ...((body.priceCredits !== undefined || body.isFree !== undefined) && { priceCredits: 0 }), // A supplied price is ignored; dishes carry no credit price any more.
         ...(body.image !== undefined && { image: body.image }), ...(images !== undefined && { images, image: images[0] ?? null }),
         ...(body.isSwappable !== undefined && { isSwappable: body.isSwappable }),
         ...(body.isFree !== undefined && { isFree: body.isFree }),
